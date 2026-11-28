@@ -103,6 +103,25 @@ export function capBytes(text: string, maxBytes = HOOK_CONTEXT_MAX_BYTES): strin
   return `${clipText(text, units, "")}${TRUNCATED}`;
 }
 
+/**
+ * Who is running the hook, for attribution. Grok Build runs Claude Code's hooks from
+ * ~/.claude/settings.json and sets CLAUDE_PROJECT_DIR, so hookPlatform() says "claude"
+ * (and the Claude reply format is right for it), but its own GROK_* variables say who it is.
+ */
+export function hookClient(): "cursor" | "claude" | "grok" {
+  if (process.env.GROK_HOOK_EVENT || process.env.GROK_SESSION_ID) return "grok";
+  return hookPlatform();
+}
+
+/**
+ * Grok Build drops what a UserPromptSubmit hook prints and shows a SessionStart reply to
+ * the user only, so a context packet built for it never reaches the model. Skip building
+ * one there: it would cost time and log a "saving" that did not happen.
+ */
+function deliversHookContext(): boolean {
+  return hookClient() !== "grok";
+}
+
 function hookPlatform(): "cursor" | "claude" {
   if (process.env.CLAUDE_PROJECT_DIR && !process.env.CURSOR_PROJECT_DIR) return "claude";
   return "cursor";
@@ -231,7 +250,7 @@ function logHookActivity(raw: string, response: HookResponse, ok: boolean, laten
     if (!event) return;
     const injected = hookContextText(response);
     recordActivity({
-      client: hookPlatform() === "claude" ? "claude-code" : "cursor",
+      client: hookClient() === "grok" ? "grok" : hookPlatform() === "claude" ? "claude-code" : "cursor",
       channel: "hook",
       action: `hook ${HOOK_ACTIONS.has(event) ? event : "other"}`,
       // A hook that injected context fed the agent; the rest only handed amem data.
@@ -285,10 +304,11 @@ function handleHookPayloadInner(raw: string): HookResponse {
   if (!repo) return { continue: true };
 
   const sid = sessionId(payload);
-  const platform = hookPlatform();
+  const platform = hookClient();
 
   if (event === "sessionStart") {
     seedRepoIfEmpty(repo);
+    if (!deliversHookContext()) return { continue: true };
     const packet = injectPacket(repo, "", sid, platform);
     const personal = recentPersonalContext(repo);
     // Hint and personal memory first: the cap trims from the end, and the repo packet is
@@ -307,7 +327,8 @@ function handleHookPayloadInner(raw: string): HookResponse {
     // A prompt with a key in it is still a real question: redact, don't drop.
     const prompt = redactSecrets(typeof payload.prompt === "string" ? payload.prompt : "");
     // Build the packet before saving the prompt, or the prompt comes back as a "note".
-    const context = isUsefulCaptureText(prompt) ? injectPacket(repo, prompt, sid, platform) : null;
+    const context =
+      deliversHookContext() && isUsefulCaptureText(prompt) ? injectPacket(repo, prompt, sid, platform) : null;
     if (isUsefulCaptureText(prompt)) {
       insertConversationNote({
         repoId: repo.id,

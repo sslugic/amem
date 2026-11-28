@@ -7,7 +7,7 @@ amem talks to any app that supports the **Model Context Protocol (MCP)**. Some a
 - [Fastest: plugins and one-click installs](#fastest-plugins-and-one-click-installs)
 - [Before you start](#before-you-start)
 - [One-command setup](#one-command-setup): Claude Code, Cursor, Windsurf, Claude Desktop, Continue, Zed, Aider
-- [Paste a config](#paste-a-config): Codex, GitHub Copilot, Gemini CLI, Antigravity, Cline / Roo / Kilo, JetBrains, LM Studio, Goose
+- [Paste a config](#paste-a-config): Codex, GitHub Copilot, Gemini CLI, Grok Build, Antigravity, Cline / Roo / Kilo, JetBrains, LM Studio, Goose
 - [Add in the app's settings](#add-in-the-apps-settings): Perplexity, Warp
 - [Apps that can't use amem yet](#apps-that-cant-use-amem-yet)
 - [Check it works](#check-it-works)
@@ -121,6 +121,17 @@ Switch Copilot Chat to **Agent** mode; MCP tools are only offered there. `amem s
 
 ### Gemini CLI
 `amem init --platform gemini` adds amem under `mcpServers` in `~/.gemini/settings.json` and writes `GEMINI.md`. To limit it to one project, put the block in `.gemini/settings.json` there instead.
+
+### Grok Build (xAI's `grok` CLI)
+Grok reads Claude Code's setup, including MCP servers from `~/.claude.json`, skills from `~/.claude/skills`, `CLAUDE.md` and the hooks in `~/.claude/settings.json`. **If you already ran `amem setup --platform claude`, Grok has amem with nothing more to do.** Check with `grok mcp doctor amem`; it should report 19 tools.
+
+Without Claude Code, register it yourself:
+
+```bash
+grok mcp add amem amem -- mcp
+```
+
+Grok also reads `AGENTS.md`, so run `amem instructions --platform grok` in a project to tell it to check amem first. One current Grok limit: it doesn't pass a prompt hook's output to the model, so amem can't hand Grok context automatically on each prompt. Grok uses amem through its tools (`amem_bootstrap`, `amem_context`, `amem_search`) instead. amem records Grok's hook runs as `grok`, not as Claude Code.
 
 ### Google Antigravity
 Agent panel → **⋯** → **MCP Servers** → **Manage MCP Servers** → **View raw config**. Add the `amem` block under `mcpServers` and save.
