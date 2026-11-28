@@ -57,7 +57,8 @@ describe("amem team", () => {
   });
 
   it("stores the server data privately and only token hashes", () => {
-    assert.equal(statSync(join(tmp, "server", "team.db")).mode & 0o777, 0o600);
+    // Windows has no POSIX modes; access there follows the folder's ACLs.
+    if (process.platform !== "win32") assert.equal(statSync(join(tmp, "server", "team.db")).mode & 0o777, 0o600);
     const { code } = srv.store.createInvite("admin", null, 1);
     const cols = srv.store.db.prepare(`SELECT * FROM invites`).all();
     assert.ok(cols.every((r) => !Object.values(r).includes(code)), "invite codes are hashed");
@@ -70,7 +71,7 @@ describe("amem team", () => {
     remember(repo, "deploy-steps", "Deploy with `make release` from main; it tags and pushes the image.");
     const cfg = await client.joinTeam(url, srv.adminInvite, "Ann");
     assert.equal(cfg.member.role, "admin");
-    assert.equal(statSync(client.teamConfigPath()).mode & 0o777, 0o600);
+    if (process.platform !== "win32") assert.equal(statSync(client.teamConfigPath()).mode & 0o777, 0o600);
     assert.equal(JSON.stringify(client.teamStatus()).includes(cfg.token), false, "status never shows the token");
     const r = await client.shareClaims(repo.id, ["deploy-steps"]);
     assert.deepEqual([r.shared, r.approved], [1, true]);
