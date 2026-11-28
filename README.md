@@ -115,7 +115,7 @@ One SQLite file in `~/.amem`, FTS5/BM25 plus on-device embeddings, MCP over stdi
 - Credentials and tokens are blocked from being saved. Personal notes stay out of work projects unless you ask about them.
 - Optional AES-256-GCM lock (`amem lock`) and encrypted local backups (`amem backup schedule`).
 - The activity log behind the Activity page stores metadata only (client, action, in or out, size, time taken), never memory text, prompts or tool arguments. It keeps 30 days or 20,000 rows; `AMEM_ACTIVITY=off` turns it off.
-- No network calls by default. If you opt in (`amem setup` asks once, or `amem telemetry on`), amem sends an anonymous ping at install and first run, then at most one a day with the version, OS and which parts ran (MCP, hooks, UI, CLI). No memory, repos, paths or names. `amem telemetry off` stops it; managed (IT policy) installs never send it.
+- Memory never leaves your machine. The only default network call is one anonymous install ping the first time amem runs (version, Node, OS, and whether MCP, hooks or the CLI ran first; no id, no memory, repos, paths or names), so we can count installs. The daily usage ping is opt-in (`amem setup` asks once, or `amem telemetry on`). `amem telemetry off`, `DO_NOT_TRACK=1` or `AMEM_TELEMETRY_DISABLED=1` stops both; CI and managed (IT policy) installs never send either.
 
 ## Learn more
 

@@ -68,3 +68,17 @@ test("getNpmDownloads sums the registry range and reports errors", async () => {
   const bad = await getNpmDownloads({ fetchImpl: async () => ({ ok: false, status: 503 }) });
   assert.match(bad.error, /503/);
 });
+
+test("install pings have no id and are counted separately from usage", async () => {
+  delete process.env.AMEM_HITS_S3_BUCKET;
+  _resetHitsForTests();
+  _resetUsageForTests();
+  assert.ok(recordUsage(req("203.0.113.20"), { event: "install", version: "0.18.0", node: "v24", platform: "darwin", arch: "arm64", via: "mcp", id: "ignored-xxxxxxxxxxxxxx" }));
+  assert.ok(recordUsage(req("203.0.113.21"), { event: "install", version: "0.18.0", node: "v24", platform: "linux", arch: "x64", via: "hook" }));
+  assert.ok(recordUsage(req("203.0.113.22"), { event: "install", via: "nonsense" }));
+  const stats = await getUsageStats({ days: 7 });
+  assert.equal(stats.installs.window, 3);
+  assert.equal(stats.installs.today, 3);
+  assert.equal(stats.active.window, 0, "install pings are not active installs");
+  assert.deepEqual(stats.installs.via.map((v) => v.via).sort(), ["?", "hook", "mcp"]);
+});

@@ -19,7 +19,7 @@ import { vaultStatus } from "./vault.js";
 import { hostInstallHealth } from "./install/hosts.js";
 import { listSkillDrafts } from "./db.js";
 import { scanSkills, skillsDir } from "./skills.js";
-import { telemetryStatus } from "./telemetry.js";
+import { installPingAllowed, installPingDone, telemetryStatus } from "./telemetry.js";
 
 export type AttestReport = {
   tool: "amem";
@@ -33,7 +33,9 @@ export type AttestReport = {
     telemetry: boolean;
     /** Anonymous usage ping (telemetry.ts); off by default and under a managed policy. */
     usage_ping: { enabled: boolean; reason: string };
-    network_egress: "none" | "usage-ping";
+    /** One-time anonymous install ping (no id); skipped on `telemetry = false`, in CI and under a managed policy. */
+    install_ping: { allowed: boolean; sent: boolean };
+    network_egress: "none" | "usage-ping" | "install-ping-once";
     ui_bind: string;
     ui_enabled: boolean;
     memory_home: string;
@@ -207,7 +209,12 @@ export function buildAttestReport(cwd: string = process.cwd()): AttestReport {
     privacy: {
       telemetry: ping.enabled,
       usage_ping: { enabled: ping.enabled, reason: ping.reason },
-      network_egress: ping.enabled ? "usage-ping" : "none",
+      install_ping: { allowed: installPingAllowed(), sent: installPingDone() },
+      network_egress: ping.enabled
+        ? "usage-ping"
+        : installPingAllowed() && !installPingDone()
+          ? "install-ping-once"
+          : "none",
       ui_bind: loaded.policy.ui_bind,
       ui_enabled: loaded.policy.ui_enabled,
       memory_home: amemHome(),
@@ -289,6 +296,7 @@ export function formatAttestHuman(report: AttestReport): string {
     `db: ${report.privacy.db_path} (${report.privacy.db_exists ? "present" : "absent"})`,
     `telemetry: ${report.privacy.telemetry}`,
     `usage_ping: ${report.privacy.usage_ping.enabled ? "on" : "off"} (${report.privacy.usage_ping.reason})`,
+    `install_ping: ${report.privacy.install_ping.sent ? "sent" : report.privacy.install_ping.allowed ? "due on next run" : "off"}`,
     `network_egress: ${report.privacy.network_egress}`,
     `ui: enabled=${report.privacy.ui_enabled} bind=${report.privacy.ui_bind}`,
     `allow_export: ${report.policy.effective.allow_export}`,

@@ -5,10 +5,15 @@
  * content, repo names, paths, usernames or emails.
  *
  * Opt-in: nothing is sent until the user turns it on (`amem setup` asks once, or
- * `amem telemetry on`), which sets `telemetry = true` in ~/.amem/policy.toml. That policy
- * value is the only switch. Even when on, it stays off when AMEM_TELEMETRY_DISABLED /
- * DO_NOT_TRACK is set, in CI and tests, and under a managed (system or AMEM_POLICY_PATH)
- * policy. Never throws and never blocks the command: the request runs in a detached child.
+ * `amem telemetry on`), which sets `telemetry = true` in ~/.amem/policy.toml.
+ *
+ * Install ping: separately, each machine sends ONE anonymous `install` ping the first time
+ * amem runs, so installs can be counted. It has no install id: only the amem version, Node,
+ * OS/arch and which entry point ran first. It is skipped when the user chose
+ * `telemetry = false` (`amem telemetry off`), and like the daily ping it never runs when
+ * AMEM_TELEMETRY_DISABLED / DO_NOT_TRACK is set, in CI and tests, or under a managed
+ * (system or AMEM_POLICY_PATH) policy. Never throws and never blocks the command: requests
+ * run in a detached child.
  */
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -17,7 +22,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readVersion } from "./attest.js";
 import { amemHome } from "./paths.js";
-import { loadPolicy, setUserTelemetry, telemetryEnabled } from "./policy.js";
+import { loadPolicy, setUserTelemetry, telemetryEnabled, userTelemetryChoice } from "./policy.js";
 
 export const TELEMETRY_FEATURES = ["mcp", "hook", "ui", "cli", "setup"] as const;
 export type TelemetryFeature = (typeof TELEMETRY_FEATURES)[number];
@@ -33,10 +38,14 @@ type TelemetryState = {
 const DEFAULT_ENDPOINT = "https://getamem.com/api/beacon/usage";
 
 export const TELEMETRY_NOTICE =
-  "amem can send an anonymous daily usage ping (version, OS, which features ran; never memory content). It is off unless you turn it on: amem telemetry on";
+  "amem sends one anonymous install ping on first run (version, OS; no id, never memory content). The daily usage ping is off unless you turn it on: amem telemetry on. amem telemetry off stops both.";
 
 function statePath(): string {
   return join(amemHome(), "telemetry.json");
+}
+
+function installMarkerPath(): string {
+  return join(amemHome(), "install-ping.json");
 }
 
 function today(): string {
@@ -169,6 +178,41 @@ export function noteUsage(feature: TelemetryFeature): void {
       state.pending = {};
     }
     writeState(state);
+  } catch {
+    /* telemetry must never affect the command */
+  }
+}
+
+/** May the one-time install ping go out? Off when the user said no, or when blocked. */
+export function installPingAllowed(): boolean {
+  try {
+    if (userTelemetryChoice() === false) return false;
+    return telemetryBlockedReason() === null;
+  } catch {
+    return false;
+  }
+}
+
+/** True once this machine's install ping was sent (or settled). */
+export function installPingDone(): boolean {
+  return existsSync(installMarkerPath());
+}
+
+/** Send the one-time anonymous install ping if it is due. No id; counted once per amem home. */
+export function noteInstall(feature: TelemetryFeature): void {
+  try {
+    if (installPingDone() || !installPingAllowed()) return;
+    send({
+      event: "install",
+      version: readVersion(),
+      node: process.version,
+      platform: process.platform,
+      arch: process.arch,
+      via: feature,
+    });
+    const file = installMarkerPath();
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    writeFileSync(file, `${JSON.stringify({ sent: today() })}\n`, { mode: 0o600 });
   } catch {
     /* telemetry must never affect the command */
   }

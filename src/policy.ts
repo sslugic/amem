@@ -319,8 +319,10 @@ export function assertUiAllowed(policy: AmemPolicy = loadPolicy().policy): void 
 }
 
 /**
- * The one switch for every network ping (daily usage ping and install ping). Off unless
- * the user turned it on (`amem telemetry on`, or `telemetry = true` in ~/.amem/policy.toml).
+ * The switch for the daily usage ping and the npm install-script ping. Off unless the user
+ * turned it on (`amem telemetry on`, or `telemetry = true` in ~/.amem/policy.toml). The
+ * one-time first-run install ping (telemetry.ts noteInstall) is skipped only on an explicit
+ * `telemetry = false`.
  */
 export function telemetryEnabled(policy: AmemPolicy = loadPolicy().policy): boolean {
   return policy.telemetry === true;
