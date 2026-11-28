@@ -3518,3 +3518,23 @@ button.crumb:hover { text-decoration: underline; }
 /* ---- Brand icon ---- */
 .brand { display: inline-flex; align-items: center; gap: 0.5rem; }
 .brand-icon { width: 28px; height: 28px; border-radius: 7px; flex: none; display: block; }
+
+/* ---- Team ---- */
+.team-join { display: grid; gap: 0.6rem; }
+.team-join label { display: grid; gap: 0.25rem; font-size: 0.8125rem; color: var(--muted); }
+.team-join input { height: 2.25rem; background: var(--bg0); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-sm, 8px); padding: 0 0.75rem; font: inherit; font-size: 0.875rem; }
+.team-join input:focus { outline: none; border-color: var(--accent); }
+.team-join .btn { justify-self: start; }
+.team-steps { margin: 0; padding-left: 1.2rem; display: grid; gap: 0.6rem; font-size: 0.875rem; }
+.team-how { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.4rem; font-size: 0.875rem; color: var(--muted); }
+.team-how b { color: var(--ink); font-weight: 500; }
+.team-cmd { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.4rem; background: var(--bg0); border: 1px solid var(--line); border-radius: 8px; padding: 0.4rem 0.4rem 0.4rem 0.7rem; min-width: 0; }
+.team-cmd code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; font-size: 0.8125rem; }
+.team-warn { border-color: rgba(240, 164, 107, 0.45); margin-bottom: 1rem; }
+.team-review { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
+.team-review li { border: 1px solid var(--line); border-radius: 10px; padding: 0.75rem; display: grid; gap: 0.35rem; }
+.team-review p { margin: 0; font-size: 0.875rem; }
+.team-origin { color: var(--accent-hover, #34d399); }
+.team-page .settings-grid > * { min-width: 0; }
+.team-steps li { min-width: 0; }
+.team-page a { color: var(--accent-hover, #34d399); }

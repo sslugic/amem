@@ -2,6 +2,7 @@
 import { installIssues } from "./install-check.js";
 import { applyDedupe, autoFixInstalls, planDedupe } from "./install-dedupe.js";
 import { isLoopback, startTeamServer } from "./team/server.js";
+import { startTeamAutoSync } from "./team/ui-api.js";
 import { joinTeam, leaveTeam, loadTeamConfig, shareClaims, syncTeam, teamApi, teamStatus } from "./team/client.js";
 import type { Member, TeamFact } from "./team/store.js";
 import { mkdirSync, rmSync, writeFileSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
@@ -1844,6 +1845,8 @@ async function main(): Promise<void> {
             landingUrl: landing,
           });
           console.log(`amem ui at ${server.url} (localhost only)`);
+          // Pull teammates' shared facts every few minutes while the dashboard runs.
+          startTeamAutoSync();
           // The login dashboard is the one amem process that always restarts after an
           // upgrade, so it tidies duplicate installs (only when it runs from the one it keeps).
           if (port === 7843 && process.env.NODE_ENV !== "test" && !process.env.CI) {

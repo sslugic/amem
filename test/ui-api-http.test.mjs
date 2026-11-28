@@ -61,8 +61,11 @@ function uiFetchedPaths() {
   ].map((m) => m[1].replace(/\/$/, ""));
 }
 
+// Team routes are async (they call the team server), so the UI server routes them to src/team/ui-api.ts.
+const TEAM_UI_SRC = readFileSync(join(root, "src", "team", "ui-api.ts"), "utf8");
+
 function routedPaths() {
-  return [...ROUTES_SRC.matchAll(/pathname === "(\/api\/[^"]+)"/g)].map((m) => m[1]);
+  return [...`${ROUTES_SRC}\n${TEAM_UI_SRC}`.matchAll(/pathname === "(\/api\/[^"]+)"/g)].map((m) => m[1]);
 }
 
 async function jsonReq(base, method, path, body) {
