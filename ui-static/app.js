@@ -6,7 +6,7 @@ const PLATFORM_STORAGE = "amem.selectedPlatforms";
 const WELCOME_STORAGE = "amem.welcome.dismissed";
 const BRAIN_SCOPE_STORAGE = "amem.brain.scope";
 const MEMORY_VIZ_STORAGE = "amem.memory.viz";
-const TABS = ["dashboard", "activity", "memory", "skills", "tasks", "insights", "settings"];
+const TABS = ["dashboard", "activity", "memory", "skills", "tasks", "team", "insights", "settings"];
 /** Old tab names from bookmarks and earlier versions → the one current name per page. */
 const TAB_ALIASES = { brain: "memory", setup: "settings", analytics: "insights", stats: "insights", home: "dashboard" };
 
@@ -434,6 +434,7 @@ const TAB_TITLES = {
   dashboard: "Home",
   memory: "Memory",
   tasks: "Tasks",
+  team: "Team",
   skills: "Skills",
   insights: "Insights",
   activity: "Activity",
@@ -3668,13 +3669,33 @@ function showBrainDetail(node) {
       <div class="drawer-actions">
         <button class="btn" type="button" id="claimSave">Save</button>
         <button class="btn secondary" type="button" id="claimPin">${pinned ? "Unpin ★" : "Pin ★"}</button>
+        ${
+          String(d.id).startsWith("team.")
+            ? ""
+            : state.team?.joined
+              ? `<button class="btn secondary" type="button" id="claimShareTeam" title="Send this fact to your team; it reaches everyone's agents once approved">Share with team</button>`
+              : ""
+        }
         <button class="btn secondary" type="button" id="claimRetire" title="Stop showing this fact to agents; keep it for history">Retire</button>
         <button class="btn secondary danger" type="button" id="claimDelete">Delete</button>
         <button class="btn secondary" type="button" id="claimClose">Close</button>
       </div>
       ${rel.flows.length ? `<div class="meta">Flows: ${rel.flows.map((f) => esc(f.name)).join(", ")}</div>` : ""}
       ${rel.components.length ? `<div class="meta">Components: ${rel.components.map((c) => esc(c.name)).join(", ")}</div>` : ""}
+      ${String(d.id).startsWith("team.") ? `<p class="note team-origin">Shared by your team (${esc(String(d.source_ref || "").replace(/^team:\S+\s*/, "") || "a teammate")}). Changes here stay on this machine.</p>` : ""}
       <p class="note" style="margin:0"><b>Pin</b> shows this fact to agents first. <b>Retire</b> hides an outdated fact but keeps it for history. <b>Delete</b> removes it for good.</p>`;
+    $("#claimShareTeam")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        const r = await apiUnscoped("/api/team/share", { method: "POST", body: JSON.stringify({ repoId: d.repo_id, claimIds: [d.id] }) });
+        if (r.shared) notify(r.approved ? "Shared. Your team's agents get it on their next sync." : "Sent to your team. It reaches everyone once an admin approves it.");
+        else notify(`Not shared: ${(r.refused || []).map((x) => x.reason).join(", ") || "unknown reason"}`, "error");
+      } catch (err) {
+        notify(err.message || err, "error");
+      }
+      btn.disabled = false;
+    });
     $("#claimRetire")?.addEventListener("click", async () => {
       try {
         await retireClaim(d.id, d.repo_id);
@@ -4920,6 +4941,242 @@ function drawChart(days) {
 
 let renderSeq = 0;
 
+/* ---- Team: shared memory on a server the team runs itself ---- */
+const TEAM_DOCS = "https://github.com/sslugic/amem/blob/main/docs/team.md";
+
+async function refreshTeam() {
+  try {
+    state.team = await apiUnscoped("/api/team/status");
+  } catch {
+    state.team = { joined: false };
+  }
+  return state.team;
+}
+
+function teamCmd(text) {
+  return `<div class="team-cmd"><code>${esc(text)}</code><button type="button" class="btn secondary small" data-copy="${esc(text)}">Copy</button></div>`;
+}
+
+function renderTeam() {
+  const main = $("#main");
+  setMainMode("page");
+  renderPageInsight();
+  const t = state.team || { joined: false };
+  if (!t.joined) {
+    main.innerHTML = `
+      <section class="page team-page">
+        <header class="page-head"><div>
+          <h1>Team</h1>
+          <p class="sub">Share memory with your teammates so everyone's agents know what one of you learned. It runs on a server your team controls. Nothing goes to the cloud.</p>
+        </div></header>
+        <div class="settings-grid">
+          <article class="card">
+            <header class="card-head"><h2>Join your team</h2></header>
+            <p class="note">Ask a team admin for the server address and an invite.</p>
+            <form class="team-join" id="teamJoinForm">
+              <label>Server address<input id="teamUrl" type="url" placeholder="https://amem.your-team.internal" required autocomplete="off" /></label>
+              <label>Invite<input id="teamInvite" type="text" placeholder="amemtinv_…" required autocomplete="off" spellcheck="false" /></label>
+              <label>Your name<input id="teamName" type="text" placeholder="How teammates see you" maxlength="80" autocomplete="off" /></label>
+              <button class="btn" type="submit">Join team</button>
+            </form>
+          </article>
+          <article class="card">
+            <header class="card-head"><h2>Start a team</h2></header>
+            <ol class="team-steps">
+              <li>On a machine your team can reach, start the server:${teamCmd("amem team serve --data /srv/amem-team --host 0.0.0.0")}</li>
+              <li>Put it behind HTTPS (your reverse proxy, or <code>--tls-cert</code> and <code>--tls-key</code>).</li>
+              <li>Join with the admin invite it prints, here or with <code>amem team join</code>.</li>
+              <li>Invite teammates from this page.</li>
+            </ol>
+            <p class="note"><a href="${TEAM_DOCS}" target="_blank" rel="noopener">Setup guide</a> · Docker, TLS and backups.</p>
+          </article>
+          <article class="card card-wide">
+            <header class="card-head"><h2>How it works</h2></header>
+            <ul class="team-how">
+              <li><b>You choose what to share.</b> Open a fact in Memory and click <b>Share with team</b>. Personal memory never leaves your machine.</li>
+              <li><b>An admin approves it.</b> Admins' own shares go straight through.</li>
+              <li><b>Everyone's agents get it.</b> amem pulls approved facts every few minutes into the matching project's memory.</li>
+              <li><b>Secrets are blocked</b> before they leave your machine and again on the server.</li>
+            </ul>
+          </article>
+        </div>
+      </section>`;
+    bindCopyButtons(main);
+    $("#teamJoinForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = e.currentTarget.querySelector("button[type=submit]");
+      btn.disabled = true;
+      btn.textContent = "Joining…";
+      try {
+        const r = await apiUnscoped("/api/team/join", {
+          method: "POST",
+          body: JSON.stringify({ url: $("#teamUrl").value, invite: $("#teamInvite").value, name: $("#teamName").value }),
+        });
+        notify(`Joined ${r.team}. Pulled ${r.sync?.pulled ?? 0} team fact${r.sync?.pulled === 1 ? "" : "s"}.`);
+        await refreshTeam();
+        renderTeam();
+      } catch (err) {
+        notify(err.message || err, "error");
+        btn.disabled = false;
+        btn.textContent = "Join team";
+      }
+    });
+    return;
+  }
+
+  const admin = t.member?.role === "admin";
+  const spaces = t.spaces || [];
+  main.innerHTML = `
+    <section class="page team-page">
+      <header class="page-head"><div>
+        <h1>${esc(t.team || "Team")}</h1>
+        <p class="sub">${esc(t.member?.name || "You")} · ${admin ? "admin" : "member"} · <span title="${esc(t.url)}">${esc(t.url)}</span> · last sync ${t.lastSync ? esc(formatWhen(t.lastSync)) : "never"}</p>
+      </div>
+      <div class="page-actions">
+        <button class="btn secondary small" type="button" id="teamSync">Sync now</button>
+        <button class="btn secondary small" type="button" id="teamLeave">Leave</button>
+      </div></header>
+      ${
+        t.reachable === false
+          ? `<div class="card team-warn"><strong>Can't reach the team server.</strong> <span class="note">${esc(t.error || "")}</span> Your memory still works; sharing and syncing resume when it's back.</div>`
+          : ""
+      }
+      <div class="settings-grid">
+        <article class="card">
+          <header class="card-head"><h2>Shared memory</h2>${(() => { const n = spaces.reduce((acc, s) => acc + (s.facts || 0), 0); return `<span class="pill muted">${n} fact${n === 1 ? "" : "s"}</span>`; })()}</header>
+          ${
+            spaces.length
+              ? `<ul class="line-list">${spaces
+                  .map((s) => `<li><div class="line static"><span class="line-text" title="${esc(s.key)}">${esc(s.name)}</span><span class="line-meta">${s.facts} fact${s.facts === 1 ? "" : "s"}</span></div></li>`)
+                  .join("")}</ul>`
+              : `<p class="empty">Nothing shared yet. Open a fact in Memory and click <b>Share with team</b>. <button type="button" class="linkish" data-go="memory">Browse your facts</button></p>`
+          }
+          <p class="note">Facts arrive in the memory for the same repo or workspace on each teammate's machine.</p>
+        </article>
+        ${
+          admin
+            ? `<article class="card">
+                <header class="card-head"><h2>Waiting for approval</h2>${t.review ? `<span class="pill warn">${t.review}</span>` : ""}</header>
+                <div id="teamReview"><p class="note">Loading…</p></div>
+              </article>
+              <article class="card card-wide">
+                <header class="card-head"><h2>Members</h2></header>
+                <div class="card-actions">
+                  <button class="btn small" type="button" id="teamInviteBtn">Invite a teammate</button>
+                  <label class="note"><input type="checkbox" id="teamInviteAdmin" /> as admin</label>
+                </div>
+                <div id="teamInviteOut"></div>
+                <div id="teamMembers"><p class="note">Loading…</p></div>
+              </article>`
+            : `<article class="card"><header class="card-head"><h2>Sharing</h2></header>
+                <p class="note">Facts you share wait for an admin${t.autoApprove ? ", unless this team approves everything automatically" : ""}. Open a fact in Memory and click <b>Share with team</b>.</p></article>`
+        }
+      </div>
+    </section>`;
+
+  main.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.go)));
+  $("#teamSync")?.addEventListener("click", async (e) => {
+    e.currentTarget.disabled = true;
+    try {
+      const r = await apiUnscoped("/api/team/sync", { method: "POST", body: "{}" });
+      notify(`Pulled ${r.pulled}, removed ${r.removed}.${r.unmatchedSpaces?.length ? ` No local memory yet for: ${r.unmatchedSpaces.join(", ")}.` : ""}`);
+    } catch (err) {
+      notify(err.message || err, "error");
+    }
+    await refreshTeam();
+    renderTeam();
+  });
+  $("#teamLeave")?.addEventListener("click", async () => {
+    if (!(await askConfirm("Leave this team on this machine? Facts already pulled stay in your memory; nothing new arrives.", { confirmLabel: "Leave team" }))) return;
+    await apiUnscoped("/api/team/leave", { method: "POST", body: "{}" });
+    await refreshTeam();
+    renderTeam();
+  });
+  if (!admin) return;
+
+  const paintReview = async () => {
+    const host = $("#teamReview");
+    if (!host) return;
+    try {
+      const { facts } = await apiUnscoped("/api/team/review");
+      host.innerHTML = facts.length
+        ? `<ul class="team-review">${facts
+            .map(
+              (f) => `<li data-id="${esc(f.id)}"><p>${esc(cleanLine(f.text, 220))}</p><span class="note">${esc(f.author_name)} · ${esc(f.space_name)} · ${esc(formatWhen(f.created_at))}</span>
+                <div class="card-actions"><button class="btn small" type="button" data-review="approve">Approve</button><button class="btn secondary small" type="button" data-review="reject">Reject</button></div></li>`,
+            )
+            .join("")}</ul>`
+        : `<p class="empty">Nothing waiting. Teammates' shares show up here for a quick yes or no.</p>`;
+      host.querySelectorAll("[data-review]").forEach((b) =>
+        b.addEventListener("click", async () => {
+          const id = b.closest("li").dataset.id;
+          b.disabled = true;
+          try {
+            await apiUnscoped("/api/team/review", { method: "POST", body: JSON.stringify({ id, action: b.dataset.review }) });
+          } catch (err) {
+            notify(err.message || err, "error");
+          }
+          paintReview();
+        }),
+      );
+    } catch (err) {
+      host.innerHTML = `<p class="note">${esc(err.message || err)}</p>`;
+    }
+  };
+  const paintMembers = async () => {
+    const host = $("#teamMembers");
+    if (!host) return;
+    try {
+      const { members } = await apiUnscoped("/api/team/members");
+      const active = members.filter((m) => !m.revoked_at);
+      host.innerHTML = `<ul class="line-list">${active
+        .map(
+          (m) => `<li><div class="line static"><span class="line-text">${esc(m.name)}${m.id === t.member?.id ? " (you)" : ""}</span><span class="tag">${esc(m.role)}</span>${
+            m.id === t.member?.id ? "" : `<button type="button" class="linkish small" data-remove="${esc(m.id)}" data-name="${esc(m.name)}">Remove</button>`
+          }</div></li>`,
+        )
+        .join("")}</ul>`;
+      host.querySelectorAll("[data-remove]").forEach((b) =>
+        b.addEventListener("click", async () => {
+          if (!(await askConfirm(`Remove ${b.dataset.name} from the team? Their access stops right away.`, { confirmLabel: "Remove" }))) return;
+          try {
+            await apiUnscoped("/api/team/members/remove", { method: "POST", body: JSON.stringify({ id: b.dataset.remove }) });
+          } catch (err) {
+            notify(err.message || err, "error");
+          }
+          paintMembers();
+        }),
+      );
+    } catch (err) {
+      host.innerHTML = `<p class="note">${esc(err.message || err)}</p>`;
+    }
+  };
+  $("#teamInviteBtn")?.addEventListener("click", async () => {
+    try {
+      const r = await apiUnscoped("/api/team/invite", { method: "POST", body: JSON.stringify({ role: $("#teamInviteAdmin")?.checked ? "admin" : "member" }) });
+      $("#teamInviteOut").innerHTML = `<p class="note">Send this to your teammate. It works once and expires ${esc(formatDateTime(r.expires_at))}. They can also paste the address and invite into the Team page.</p>${teamCmd(`amem team join ${r.url} ${r.code}`)}`;
+      bindCopyButtons($("#teamInviteOut"));
+    } catch (err) {
+      notify(err.message || err, "error");
+    }
+  });
+  paintReview();
+  paintMembers();
+}
+
+function bindCopyButtons(root) {
+  root.querySelectorAll("[data-copy]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(b.dataset.copy);
+        b.textContent = "Copied";
+      } catch {
+        notify(b.dataset.copy);
+      }
+    }),
+  );
+}
+
 /* ---- Command palette (Cmd/Ctrl+K): jump to a page, scope, fact, task or skill ---- */
 const palette = { open: false, items: [], index: 0, loading: false };
 
@@ -5185,6 +5442,11 @@ async function renderTab() {
     }
     if (stale()) return;
     renderTasks();
+  } else if (state.tab === "team") {
+    stopAllViz();
+    await refreshTeam();
+    if (stale()) return;
+    renderTeam();
   } else if (state.tab === "activity") {
     stopAllViz();
     renderActivity();
@@ -5461,6 +5723,7 @@ document.querySelectorAll("button[data-tab]").forEach((b) => {
   b.classList.toggle("active", b.dataset.tab === state.tab);
 });
 
+refreshTeam();
 refreshStatus()
   .then(render)
   .catch((e) => {

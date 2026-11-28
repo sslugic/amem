@@ -68,6 +68,10 @@
             <span class="nav-ico"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5h2v2H4zm4 0.5h8M4 9h2v2H4zm4 .5h8M4 13h2v2H4zm4 .5h8"/></svg></span>
             <span class="nav-label">Tasks</span>
           </button>
+          <button type="button" data-tab="team" title="Share memory with your teammates">
+            <span class="nav-ico"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zm6.5 0a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM2.5 16a4.5 4.5 0 0 1 9 0m1.5-3.6A3.8 3.8 0 0 1 17.5 16"/></svg></span>
+            <span class="nav-label">Team</span>
+          </button>
           <hr class="side-group-rule" />
           <button type="button" data-tab="insights">
             <span class="nav-ico"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 16h14M5 13V9m4 4V5m4 8v-6"/></svg></span>
@@ -210,7 +214,7 @@
     </div>
     <script>
       (function () {
-        var TABS = ["dashboard", "activity", "memory", "skills", "tasks", "insights", "settings"];
+        var TABS = ["dashboard", "activity", "memory", "skills", "tasks", "team", "insights", "settings"];
         var ALIASES = { brain: "memory", setup: "settings", analytics: "insights", stats: "insights", home: "dashboard" };
         var params = new URLSearchParams(location.search);
         var fromUrl = params.get("tab");

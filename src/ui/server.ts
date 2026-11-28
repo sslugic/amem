@@ -7,6 +7,7 @@ import { handleApi } from "../api/routes.js";
 import { detectRepoIdentity, setRepoIdentityCacheTtl } from "../repo-identity.js";
 import { handleMcpHttpBody, isJsonRpcMessage } from "../mcp.js";
 import { latestActivityId, listActivity } from "../activity-log.js";
+import { handleTeamUiApi } from "../team/ui-api.js";
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -301,6 +302,14 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<{
         res.writeHead(204, MCP_CORS);
         res.end();
         return;
+      }
+      if (url.pathname.startsWith("/api/team")) {
+        const body = req.method === "GET" || req.method === "HEAD" ? null : await readBody(req);
+        const out = await handleTeamUiApi(req.method ?? "GET", url.pathname, body);
+        if (out) {
+          sendJson(res, out.status, out.body);
+          return;
+        }
       }
       if (url.pathname === "/api/activity/stream" && req.method === "GET") {
         streamActivity(req, res, url);
