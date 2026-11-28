@@ -121,6 +121,7 @@ One SQLite file in `~/.amem`, FTS5/BM25 plus on-device embeddings, MCP over stdi
 
 - [Full guide](docs/guide.md): setup, the day-to-day loop, what gets stored, skills, savings, other clients, every command
 - [Security & architecture FAQ](docs/guide.md#security--architecture-faq)
+- [Teams: shared memory on your own server](docs/team.md)
 - [IT-managed installs](docs/enterprise-endpoint.md)
 - [Website](https://getamem.com) · [Issues and ideas](https://github.com/sslugic/amem/issues)
 

@@ -93,6 +93,7 @@ function siteChrome(active, body, title = "amem — get started") {
       ${tab("features", "/features", "Features")}
       ${tab("why", "/why", "Why amem")}
       ${tab("what", "/what", "How it works")}
+      ${tab("teams", "/teams", "Teams")}
       ${tab("facts", "/fact-sheet", "Fact sheet")}
     </nav>
   </header>
@@ -280,6 +281,8 @@ html{scroll-behavior:smooth}
 .what-lead{margin:0 0 1.75rem;color:var(--muted);max-width:40rem;font-size:1.02rem}
 .what h2{margin:2rem 0 .65rem;font-size:1.15rem;letter-spacing:-.02em}
 .what-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem}
+.what-grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media(max-width:900px){.what-grid.three{grid-template-columns:1fr}}
 .what-card{padding:1rem 1.05rem;border:1px solid var(--line);border-radius:14px;background:rgba(20,27,33,.85)}
 .what-card h3{margin:0 0 .35rem;font-size:.98rem}
 .what-card p{margin:0;color:var(--muted);font-size:.88rem}
@@ -1395,6 +1398,48 @@ function landing() {
 }
 
 
+/** amem for teams: free, self-hosted shared memory. */
+function teamsPage() {
+  const cmd = (id, label, text) =>
+    `<div class="oc-cmd"><span>${label}</span><div class="cmd-row"><code id="tm-${id}">${text}</code><button type="button" class="btn compact" data-copy="tm-${id}">Copy</button></div></div>`;
+  const card = (title, body) => `<article class="what-card"><h3>${title}</h3><p>${body}</p></article>`;
+  const guide = "https://github.com/sslugic/amem/blob/main/docs/team.md";
+  return siteChrome(
+    "teams",
+    `<main class="what">
+  <p class="sec-kicker">amem for teams · free · self-hosted</p>
+  <h1>One memory for the whole team</h1>
+  <p class="what-lead">When one person's agent learns how to deploy, which test is flaky or why a decision was made, everyone's agents should know it too. amem for teams shares the facts you choose through a small server that runs on <strong>your own infrastructure</strong>. Nothing goes to us or any other cloud.</p>
+
+  <h2>How it works</h2>
+  <div class="what-grid three">
+    ${card("You choose what to share", "Open a fact in the amem dashboard and click <em>Share with team</em>, or run <code>amem team share</code>. Personal memory never leaves your machine.")}
+    ${card("An admin approves it", "Teammates' shares wait in a short review queue. Admins' own shares go straight through, and small teams can approve everything automatically.")}
+    ${card("Every agent gets it", "Each teammate's amem pulls approved facts every few minutes into the memory for the same repo, matched by its git remote. Claude Code, Cursor, Codex and the rest read it as usual.")}
+  </div>
+
+  <h2>Set it up in five minutes</h2>
+  <div class="oc-cmds">
+    ${cmd("serve", "1. On a server your team can reach (Node 20+). It prints a one-time admin invite.", "npm install -g @iamem/amem && amem team serve --data /srv/amem-team --host 0.0.0.0")}
+    ${cmd("join", "2. On your machine, join as the first admin", "amem team join https://amem.your-team.internal &lt;invite&gt;")}
+    ${cmd("invite", "3. Invite teammates (or use the Team page in the dashboard)", "amem team invite")}
+  </div>
+  <p class="setup-note">Put the server behind HTTPS: give it a certificate (<code>--tls-cert</code>, <code>--tls-key</code>) or use your usual reverse proxy. The <a href="${guide}" style="color:var(--accent)">setup guide</a> covers systemd, Docker Compose and backups.</p>
+
+  <h2>Built to pass a security review</h2>
+  <div class="what-grid three">
+    ${card("Your servers only", "The team server makes no outbound calls and sends nothing to amem. All data lives in one SQLite file you back up like any other.")}
+    ${card("Secrets never get shared", "Every fact is checked for keys, tokens and passwords before it leaves a laptop and again on the server, and refusals are logged.")}
+    ${card("Access you control", "One-time invites, per-person tokens stored only as hashes, admin and member roles, instant removal, and an audit log of every share, approval and change.")}
+  </div>
+
+  <h2>Free</h2>
+  <p class="what-lead">amem for teams is free and open source (MIT), like the rest of amem. Questions or ideas? <a href="https://github.com/sslugic/amem/issues" style="color:var(--accent)">Open an issue</a>; we read every one.</p>
+</main>`,
+    "amem for teams — shared agent memory on your own servers",
+  );
+}
+
 function factSheetPage() {
   const kv = (k, v) => `<tr><th scope="row">${k}</th><td>${v}</td></tr>`;
   const mech = (title, items) => `<article class="what-card"><h3>${title}</h3><ul class="what-list">${items.map((i) => `<li>${i}</li>`).join("")}</ul></article>`;
@@ -1926,6 +1971,10 @@ async function onRequest(req, res) {
     }
     if (req.method === "GET" && url.pathname === "/what") {
       html(res, 200, whatPage());
+      return;
+    }
+    if (req.method === "GET" && (url.pathname === "/teams" || url.pathname === "/team")) {
+      html(res, 200, teamsPage());
       return;
     }
     if (req.method === "GET" && url.pathname === "/features") {

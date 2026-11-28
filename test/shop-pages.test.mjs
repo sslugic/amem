@@ -160,3 +160,16 @@ test("landing setup has one-click installs that decode to the amem MCP entry", a
     assert.match(text, /gemini extensions install https:\/\/github\.com\/sslugic\/amem/);
   });
 });
+
+test("teams page: free, self-hosted shared memory, no paid tiers", async () => {
+  await withShop(async (port) => {
+    const { status, text } = await get(port, "/teams");
+    assert.equal(status, 200);
+    assert.match(text, /nav-tab active" href="\/teams"/);
+    assert.match(text, /your own infrastructure/);
+    assert.match(text, /amem team serve/);
+    assert.match(text, /docs\/team\.md/);
+    assert.doesNotMatch(text.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/g, ""), /enterprise|contact sales|per seat|\$\d/i);
+    assert.equal((await get(port, "/team")).status, 200);
+  });
+});
