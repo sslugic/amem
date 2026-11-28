@@ -89,6 +89,9 @@ import {
 import { createInterface } from "node:readline/promises";
 import {
   featureForCommand,
+  installPingAllowed,
+  installPingDone,
+  noteInstall,
   noteUsage,
   setTelemetryEnabled,
   telemetryBlockedReason,
@@ -370,7 +373,10 @@ async function main(): Promise<void> {
   }
 
   const feature = featureForCommand(cmd);
-  if (feature && !(cmd === "mcp" && flags.get("print-config"))) noteUsage(feature);
+  if (feature && !(cmd === "mcp" && flags.get("print-config"))) {
+    noteInstall(feature);
+    noteUsage(feature);
+  }
 
   const activity = cliAction(positional);
   const started = Date.now();
@@ -2060,6 +2066,7 @@ async function main(): Promise<void> {
         else if (sub !== "status") throw new Error("Usage: amem telemetry [status|on|off]");
         const status = telemetryStatus();
         console.log(`telemetry: ${status.enabled ? "on" : "off"} (${status.reason})`);
+        console.log(`install ping: ${installPingDone() ? "sent" : installPingAllowed() ? "due on next run" : "off"} (one-time, anonymous, no id)`);
         if (!status.enabled && sub === "status") console.log(TELEMETRY_NOTICE);
         break;
       }

@@ -592,6 +592,16 @@ function adminDashboardPage() {
   <p class="admin-meta" id="meta">Loading…</p>
   <p class="admin-toggle">Window: <a href="/admin?days=7">7 days</a> · <a href="/admin?days=30">30 days</a></p>
 
+  <h2 class="admin-h2">Installs</h2>
+  <p class="admin-meta">One anonymous ping per machine on first run (no id; skipped after <code>amem telemetry off</code>, in CI and under managed policy).</p>
+  <div class="admin-grid">
+    <div class="admin-stat"><p class="k">Installs today</p><p class="v" id="i-today">—</p></div>
+    <div class="admin-stat"><p class="k">Installs 7d</p><p class="v" id="i-7">—</p></div>
+    <div class="admin-stat"><p class="k">Installs 30d</p><p class="v" id="i-30">—</p></div>
+    <div class="admin-stat"><p class="k" id="i-win-k">Installs in window</p><p class="v" id="i-win">—</p></div>
+  </div>
+  <p class="admin-meta" id="i-breakdown"></p>
+
   <h2 class="admin-h2">Usage</h2>
   <p class="admin-meta">Anonymous CLI pings (first run + at most one a day per install). Install = random id, so one machine counts once.</p>
   <div class="admin-grid">
@@ -683,6 +693,14 @@ function adminDashboardPage() {
   document.getElementById("meta").textContent = "Window: " + days + " days · storage: " + (data.storage || "?");
 
   const u = data.usage || {};
+  const inst = u.installs || {};
+  set("i-today", inst.today);
+  set("i-7", inst.d7);
+  set("i-30", inst.d30);
+  set("i-win-k", "Installs " + win);
+  set("i-win", inst.window);
+  const fmt = (rows, k) => (rows || []).map((r) => r[k] + " " + r.count).join(" · ");
+  set("i-breakdown", inst.window ? "First ran via: " + fmt(inst.via, "via") + " — Platforms: " + fmt(inst.platforms, "platform") + " — Versions: " + fmt(inst.versions, "version") + (inst.datacenter ? " — " + inst.datacenter + " from datacenter networks" : "") : "");
   set("u-today", u.active?.today);
   set("u-7", u.active?.d7);
   set("u-30", u.active?.d30);
@@ -1381,7 +1399,7 @@ function landing() {
   <section class="sec" id="faq">
     <div class="sec-head"><p class="sec-kicker">FAQ</p><h2>Questions developers ask first</h2></div>
     <div class="faq">
-      ${faq("Does anything leave my machine?", "No. Everything stays in <code>~/.amem</code>: one SQLite file, skills as Markdown, a dashboard bound to 127.0.0.1. Optional AES-256-GCM encryption at rest and scheduled local backups. Secrets are redacted before anything is saved. The anonymous usage ping is opt-in and off by default.")}
+      ${faq("Does anything leave my machine?", "No. Everything stays in <code>~/.amem</code>: one SQLite file, skills as Markdown, a dashboard bound to 127.0.0.1. Optional AES-256-GCM encryption at rest and scheduled local backups. Secrets are redacted before anything is saved. The only thing sent by default is one anonymous install ping on first run (version and OS, no id) so we can count installs; <code>amem telemetry off</code> stops it. The daily usage ping is opt-in.")}
       ${faq("Do I need Ollama or OpenAI keys?", "No. Search is SQLite FTS5 (BM25) plus small on-device embeddings that run in-process: no model downloads, no embedding daemon, no API keys.")}
       ${faq("How do I uninstall cleanly?", "Run <code>amem uninstall</code> to see exactly what it added, then <code>amem uninstall --yes</code>. Your memory stays unless you add <code>--purge</code>. <code>amem export --format md</code> first if you want a copy.")}
       ${faq("Can I bring my existing CLAUDE.md or .cursorrules?", "Yes. <code>amem import .</code> turns CLAUDE.md, AGENTS.md, .cursorrules and .cursor/rules/*.mdc into facts and tasks. Running it twice adds nothing new.")}
@@ -1540,7 +1558,7 @@ function whatPage() {
     <li>The tool is public (GitHub / npm). Your database is <code>~/.amem/graph.db</code> and is not shared.</li>
     <li>The Cursor rule you commit is guidance only — no memory contents.</li>
     <li>The UI binds to <code>127.0.0.1</code>. There is no “share with org” mode and no cloud embed API.</li>
-    <li>Optional anonymous install ping (package version, Node, OS). Opt out with <code>AMEM_TELEMETRY_DISABLED=1</code>.</li>
+    <li>One anonymous install ping on first run (amem version, Node, OS; no id). Opt out with <code>amem telemetry off</code> or <code>AMEM_TELEMETRY_DISABLED=1</code>.</li>
   </ul>
 
   <h2>Security &amp; Architecture FAQ</h2>

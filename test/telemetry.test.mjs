@@ -58,7 +58,7 @@ async function waitFor(pred, ms = 5000) {
   return pred();
 }
 
-test("fresh install with default policy sends nothing, from the CLI or from postinstall", async () => {
+test("fresh install sends exactly one anonymous install ping, and no usage ping", async () => {
   await withCollector(async (url, pings) => {
     const home = mkdtempSync(join(tmpdir(), "amem-tel-"));
     const env = cleanEnv({ AMEM_HOME: home, AMEM_TELEMETRY_URL: url, AMEM_INSTALL_PING_URL: url });
@@ -66,13 +66,40 @@ test("fresh install with default policy sends nothing, from the CLI or from post
     for (const args of [["platforms"], ["setup"], ["context", "anything"], ["mcp", "--print-config"]]) {
       spawnSync(process.execPath, [CLI, ...args], { env, input: "", timeout: 15000 });
     }
+    assert.ok(await waitFor(() => pings.length >= 1), "install ping arrives");
     await new Promise((r) => setTimeout(r, 800));
-    assert.equal(pings.length, 0, "opt-in: no network call without `amem telemetry on`");
+    assert.equal(pings.length, 1, "one install ping; no npm or usage ping without opt-in");
+    const body = pings[0].body;
+    assert.equal(body.event, "install");
+    assert.equal(body.via, "cli");
+    assert.deepEqual(Object.keys(body).sort(), ["arch", "event", "node", "platform", "version", "via"], "no id, no paths, no content");
+    assert.equal(existsSync(join(home, "telemetry.json")), false, "no install id is created");
     const status = spawnSync(process.execPath, [CLI, "telemetry", "status"], { env, encoding: "utf8" }).stdout;
     assert.match(status, /telemetry: off \(opt-in:/);
+    assert.match(status, /install ping: sent/);
     const attest = JSON.parse(spawnSync(process.execPath, [CLI, "doctor", "--attest", "--json"], { env, encoding: "utf8" }).stdout);
     assert.equal(attest.privacy.telemetry, false);
+    assert.deepEqual(attest.privacy.install_ping, { allowed: true, sent: true });
     assert.equal(attest.privacy.network_egress, "none");
+  });
+});
+
+test("install ping is skipped after `amem telemetry off`, under DO_NOT_TRACK, CI and managed policy", async () => {
+  await withCollector(async (url, pings) => {
+    const policy = join(mkdtempSync(join(tmpdir(), "amem-pol-")), "policy.toml");
+    writeFileSync(policy, "allow_export = true\n");
+    const cases = [{ off: true }, { DO_NOT_TRACK: "1" }, { CI: "true" }, { AMEM_POLICY_PATH: policy }, { AMEM_TELEMETRY_DISABLED: "1" }];
+    for (const { off, ...extra } of cases) {
+      const home = mkdtempSync(join(tmpdir(), "amem-tel-"));
+      const env = cleanEnv({ AMEM_HOME: home, AMEM_TELEMETRY_URL: url, AMEM_INSTALL_PING_URL: url, ...extra });
+      if (off) spawnSync(process.execPath, [CLI, "telemetry", "off"], { env });
+      spawnSync(process.execPath, [CLI, "platforms"], { env });
+      assert.equal(existsSync(join(home, "install-ping.json")), false, `no marker for ${JSON.stringify(extra) || "off"}`);
+      const attest = JSON.parse(spawnSync(process.execPath, [CLI, "doctor", "--attest", "--json"], { env, encoding: "utf8" }).stdout);
+      assert.equal(attest.privacy.network_egress, "none");
+    }
+    await new Promise((r) => setTimeout(r, 800));
+    assert.equal(pings.length, 0);
   });
 });
 

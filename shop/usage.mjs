@@ -1,6 +1,7 @@
 /**
  * Product usage analytics for the admin page:
  * - CLI usage pings (src/telemetry.ts): random install id, version, OS, features run.
+ * - One-time install pings: no id at all, just version, OS and the entry point that ran first.
  *   No IPs stored — only country and network class derived at receive time.
  * - npm registry download counts (public api.npmjs.org, cached for an hour).
  */
@@ -18,7 +19,8 @@ const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
  * @typedef {{
  *   ts: string,
  *   kind: "usage",
- *   event: "first_run" | "active",
+ *   event: "first_run" | "active" | "install",
+ *   via?: string,
  *   id: string,
  *   version: string,
  *   node: string,
@@ -53,6 +55,25 @@ function cleanFeatures(raw) {
 /** @returns {UsageRow | null} */
 function normalize(row) {
   if (!row || typeof row !== "object") return null;
+  if (row.event === "install") {
+    if (typeof row.ts !== "string") return null;
+    return {
+      ts: row.ts,
+      kind: "usage",
+      event: "install",
+      id: "",
+      version: clip(row.version, 40),
+      node: clip(row.node, 32),
+      platform: clip(row.platform, 32),
+      arch: clip(row.arch, 32),
+      firstSeen: dayKey(row.ts),
+      features: {},
+      via: FEATURES.includes(row.via) ? row.via : "",
+      cc: clip(row.cc, 2).toUpperCase(),
+      net: row.net === "datacenter" || row.net === "residential" ? row.net : "unknown",
+      bot: Boolean(row.bot),
+    };
+  }
   const event = row.event === "first_run" || row.event === "active" ? row.event : null;
   const id = String(row.id || "");
   if (!event || !ID_RE.test(id) || typeof row.ts !== "string") return null;
@@ -122,7 +143,9 @@ export function rollupUsage(rows, days) {
   const windowStart = series[0];
   const d7 = daysBack(7)[0];
   const d30 = daysBack(30)[0];
-  const sorted = rows.filter((r) => !r.bot).sort((a, b) => a.ts.localeCompare(b.ts));
+  const human = rows.filter((r) => !r.bot);
+  const installRows = human.filter((r) => r.event === "install");
+  const sorted = human.filter((r) => r.event !== "install").sort((a, b) => a.ts.localeCompare(b.ts));
 
   const activeToday = new Set();
   const active7 = new Set();
@@ -176,8 +199,45 @@ export function rollupUsage(rows, days) {
     if (r.net === "datacenter") datacenter += 1;
   }
 
+  const installsByDay = new Map(series.map((d) => [d, 0]));
+  const installVia = new Map();
+  const installPlatforms = new Map();
+  const installVersions = new Map();
+  let installsToday = 0;
+  let installs7 = 0;
+  let installs30 = 0;
+  let installsWindow = 0;
+  let installsDatacenter = 0;
+  let installsTotal = 0;
+  for (const r of installRows) {
+    const day = dayKey(r.ts);
+    installsTotal += 1;
+    if (day >= d30) installs30 += 1;
+    if (day >= d7) installs7 += 1;
+    if (day === today) installsToday += 1;
+    if (day < windowStart) continue;
+    installsWindow += 1;
+    installsByDay.set(day, (installsByDay.get(day) || 0) + 1);
+    if (r.net === "datacenter") installsDatacenter += 1;
+    count(installVia, r.via || "?");
+    count(installPlatforms, [r.platform, r.arch].filter(Boolean).join("/") || "?");
+    count(installVersions, r.version || "?");
+  }
+
   return {
     windowDays: days,
+    installs: {
+      today: installsToday,
+      d7: installs7,
+      d30: installs30,
+      window: installsWindow,
+      total: installsTotal,
+      datacenter: installsDatacenter,
+      daily: series.map((d) => ({ day: d, installs: installsByDay.get(d) || 0 })),
+      via: top(installVia).map(({ key, count: n }) => ({ via: key, count: n })),
+      platforms: top(installPlatforms).map(({ key, count: n }) => ({ platform: key, count: n })),
+      versions: top(installVersions).map(({ key, count: n }) => ({ version: key, count: n })),
+    },
     active: { today: activeToday.size, d7: active7.size, d30: active30.size, window: activeWindow.size },
     newInstalls: { today: newToday.size, window: newWindow.size },
     returning,
@@ -200,7 +260,7 @@ export async function getUsageStats(opts = {}) {
   const days = Math.min(30, Math.max(1, Number(opts.days) || 7));
   const durable = (await readRecords(PREFIX, 30)).map(normalize).filter(Boolean);
   const byKey = new Map();
-  for (const r of [...durable, ...ring]) byKey.set(`${r.ts}|${r.id}|${r.event}`, r);
+  for (const r of [...durable, ...ring]) byKey.set(`${r.ts}|${r.id}|${r.event}|${r.via || ""}|${r.platform}`, r);
   return rollupUsage([...byKey.values()], days);
 }
 
