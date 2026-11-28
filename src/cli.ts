@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 import { installIssues } from "./install-check.js";
 import { applyDedupe, autoFixInstalls, planDedupe } from "./install-dedupe.js";
+import { isLoopback, startTeamServer } from "./team/server.js";
+import { joinTeam, leaveTeam, loadTeamConfig, shareClaims, syncTeam, teamApi, teamStatus } from "./team/client.js";
+import type { Member, TeamFact } from "./team/store.js";
 import { mkdirSync, rmSync, writeFileSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { amemOff, amemOn, toggleState } from "./toggle.js";
 import { buildBootstrap, renderRecallMarkdown, resolveScope as resolveMemoryScope, searchMemory, type RecallType } from "./recall.js";
@@ -224,6 +227,13 @@ Usage:
   amem rules sync
   amem skills list|show <name>|new <name> [--desc <text>]|rm <name>|sync|import <path>
   amem skills drafts|approve <id>|dismiss <id>
+  amem team serve --data <dir> [--host 0.0.0.0] [--port 7850] [--name <team>] [--tls-cert <pem> --tls-key <pem>] [--auto-approve]
+  amem team join <server-url> <invite> [--name <you>]
+  amem team status | sync | leave
+  amem team share <claimId...> [--workspace <name>]
+  amem team review [approve|reject <factId>]   # admins
+  amem team retire <factId>
+  amem team invite [--admin] [--hours 72] | members | remove <memberId>   # admins
   amem it-pack [--out <dir>]
   amem doctor [--attest] [--sbom] [--json]
   amem session touch --platform cursor|claude [--session-id <id>]
@@ -1294,6 +1304,127 @@ async function main(): Promise<void> {
         console.log(`Wrote ${result.pinned} pinned facts → ${result.path}`);
         console.log("Keep this file out of shared git if it contains personal notes.");
         break;
+      }
+      case "team": {
+        const sub = positional[1] || "status";
+        if (sub === "serve") {
+          const dataDir = flagString(flags, "data");
+          if (!dataDir) throw new Error("Choose where the team server keeps its data: amem team serve --data <dir>");
+          const host = flagString(flags, "host") ?? "127.0.0.1";
+          const tlsCert = flagString(flags, "tls-cert");
+          const tlsKey = flagString(flags, "tls-key");
+          const { store, url } = await startTeamServer({
+            dataDir,
+            host,
+            port: Number(flagString(flags, "port") ?? "7850"),
+            name: flagString(flags, "name"),
+            autoApprove: Boolean(flags.get("auto-approve")),
+            tlsCert,
+            tlsKey,
+            version: process.env.npm_package_version,
+          });
+          console.log(`amem team server on ${url} (data: ${dataDir})`);
+          if (!isLoopback(host) && !(tlsCert && tlsKey)) {
+            console.log("warning: listening beyond this machine without TLS. Put it behind HTTPS (a reverse proxy, or --tls-cert/--tls-key) before teammates connect.");
+          }
+          if (store.countAdmins() === 0) {
+            const inv = store.createInvite("admin", null, 24 * 7);
+            console.log("");
+            console.log("No admin yet. Join as the first admin from your own machine:");
+            console.log(`  amem team join ${url.replace("0.0.0.0", "<this-server's-address>")} ${inv.code} --name "<your name>"`);
+            console.log(`This invite works once and expires ${inv.expires_at}.`);
+          }
+          console.log("Press Ctrl+C to stop.");
+          await new Promise(() => {
+            // run until killed
+          });
+          break;
+        }
+        if (sub === "join") {
+          const [url, invite] = [positional[2], positional[3]];
+          if (!url || !invite) throw new Error("Usage: amem team join <server-url> <invite> [--name <you>]");
+          const name = flagString(flags, "name") ?? process.env.USER ?? "member";
+          const cfg = await joinTeam(url, invite, name);
+          console.log(`Joined ${cfg.team} as ${cfg.member.name} (${cfg.member.role}).`);
+          const r = await syncTeam();
+          console.log(`Pulled ${r.pulled} team fact(s).`);
+          break;
+        }
+        if (sub === "status") {
+          const st = teamStatus();
+          if (!st.joined) {
+            console.log("Not in a team. Join one with: amem team join <server-url> <invite>");
+            break;
+          }
+          console.log(`team:      ${st.team}`);
+          console.log(`server:    ${st.url}`);
+          console.log(`you:       ${st.member.name} (${st.member.role})`);
+          console.log(`last sync: ${st.lastSync ?? "never"}`);
+          break;
+        }
+        if (sub === "leave") {
+          console.log(leaveTeam() ? "Left the team on this machine. Team facts already pulled stay in your memory." : "Not in a team.");
+          break;
+        }
+        if (sub === "sync") {
+          const r = await syncTeam();
+          console.log(`Pulled ${r.pulled}, removed ${r.removed}, skipped ${r.skipped}.`);
+          if (r.unmatchedSpaces.length) console.log(`No local memory for: ${r.unmatchedSpaces.join(", ")} (run amem setup in those repos to receive their team facts)`);
+          break;
+        }
+        if (sub === "share") {
+          const ids = positional.slice(2);
+          if (!ids.length) throw new Error("Usage: amem team share <claimId...> [--workspace <name>]");
+          const repo = resolveBinding(flags);
+          const r = await shareClaims(repo.id, ids);
+          console.log(`Shared ${r.shared} fact(s)${r.shared ? (r.approved ? "; the team has them now." : "; waiting for an admin to approve.") : "."}`);
+          for (const x of r.refused) console.log(`not shared: ${x.id} (${x.reason})`);
+          break;
+        }
+        if (sub === "review") {
+          const action = positional[2];
+          if (action === "approve" || action === "reject") {
+            const id = positional[3];
+            if (!id) throw new Error(`Usage: amem team review ${action} <factId>`);
+            await teamApi(`/v1/facts/${encodeURIComponent(id)}/${action}`, { method: "POST", body: {} });
+            console.log(`${action === "approve" ? "Approved" : "Rejected"} ${id}.`);
+            break;
+          }
+          const out = await teamApi<{ facts: TeamFact[] }>("/v1/review");
+          if (!out.facts.length) console.log("Nothing waiting for review.");
+          for (const f of out.facts) console.log(`${f.id}  [${f.space_name}] ${f.author_name}: ${f.text.slice(0, 140)}`);
+          break;
+        }
+        if (sub === "retire") {
+          const id = positional[2];
+          if (!id) throw new Error("Usage: amem team retire <factId>");
+          await teamApi(`/v1/facts/${encodeURIComponent(id)}/retire`, { method: "POST", body: {} });
+          console.log(`Retired ${id}. Teammates drop it on their next sync.`);
+          break;
+        }
+        if (sub === "invite") {
+          const out = await teamApi<{ code: string; expires_at: string }>("/v1/invites", {
+            method: "POST",
+            body: { role: flags.get("admin") ? "admin" : "member", ttl_hours: Number(flagString(flags, "hours") ?? "72") },
+          });
+          const cfg = loadTeamConfig();
+          console.log(`Send this to your teammate (works once, expires ${out.expires_at}):`);
+          console.log(`  amem team join ${cfg?.url ?? "<server-url>"} ${out.code}`);
+          break;
+        }
+        if (sub === "members") {
+          const out = await teamApi<{ members: Member[] }>("/v1/members");
+          for (const m of out.members) console.log(`${m.id}  ${m.name} (${m.role})${m.revoked_at ? " removed" : ""}`);
+          break;
+        }
+        if (sub === "remove") {
+          const id = positional[2];
+          if (!id) throw new Error("Usage: amem team remove <memberId>");
+          const out = await teamApi<{ revoked: boolean }>(`/v1/members/${encodeURIComponent(id)}/revoke`, { method: "POST", body: {} });
+          console.log(out.revoked ? `Removed ${id}; their token no longer works.` : `${id} was not an active member.`);
+          break;
+        }
+        throw new Error(`Unknown team command: ${sub}`);
       }
       case "task":
       case "tasks": {
