@@ -1,5 +1,5 @@
 {
-  "description": "amem: hand the agent ranked memory at session start and on each prompt; capture what it learned at the end.",
+  "description": "amem: hand the agent ranked memory at session start and on each prompt, check for existing code before it creates a file, and capture what it learned at the end.",
   "hooks": {
     "SessionStart": [
       {
@@ -13,6 +13,17 @@
     ],
     "UserPromptSubmit": [
       {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'if command -v amem >/dev/null 2>&1; then exec amem hook; else exec npx -y @iamem/amem@latest hook; fi'"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Write",
         "hooks": [
           {
             "type": "command",

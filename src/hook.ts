@@ -26,6 +26,7 @@ import { captureSkillRevision, captureSkillSuggestion } from "./skill-capture.js
 import { redactSecrets } from "./secret-detect.js";
 import { recordActivity } from "./activity-log.js";
 import { isOff } from "./toggle.js";
+import { guardNewFile } from "./new-file-guard.js";
 
 export type HookPayload = {
   hook_event_name?: string;
@@ -40,6 +41,9 @@ export type HookPayload = {
   transcript_path?: string | null;
   /** Claude Code: true while the agent is continuing because a Stop hook blocked */
   stop_hook_active?: boolean;
+  /** Claude Code PreToolUse: the tool about to run and its input. */
+  tool_name?: string;
+  tool_input?: { file_path?: string; content?: string } & Record<string, unknown>;
 };
 
 export type HookResponse = Record<string, unknown>;
@@ -235,6 +239,7 @@ const HOOK_ACTIONS = new Set([
   "afterAgentResponse",
   "stop",
   "sessionEnd",
+  "PreToolUse",
 ]);
 
 /** Metadata only: the event name and how much context went back, never the prompt. */
@@ -305,6 +310,32 @@ function handleHookPayloadInner(raw: string): HookResponse {
 
   const sid = sessionId(payload);
   const platform = hookClient();
+
+  // Claude Code is about to create a file: check whether existing code already does this.
+  if (rawEvent.trim() === "PreToolUse") {
+    if (platform !== "claude" || payload.tool_name !== "Write") return { continue: true };
+    const filePath = typeof payload.tool_input?.file_path === "string" ? payload.tool_input.file_path : "";
+    if (!filePath) return { continue: true };
+    const verdict = guardNewFile({
+      repo,
+      root: repo.root_path || cwd,
+      filePath,
+      content: typeof payload.tool_input?.content === "string" ? payload.tool_input.content : "",
+      session: sid,
+    });
+    if (!verdict) return { continue: true };
+    if (verdict.action === "deny") {
+      return {
+        continue: true,
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason: verdict.text,
+        },
+      };
+    }
+    return contextResponse(rawEvent, verdict.text);
+  }
 
   if (event === "sessionStart") {
     seedRepoIfEmpty(repo);

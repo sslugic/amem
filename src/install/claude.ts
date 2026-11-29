@@ -31,7 +31,7 @@ function mergeClaudeHooks(settingsPath: string): string {
     command: `${amem} hook`,
   };
 
-  const ensureEvent = (name: string, entry: { type: string; command: string }) => {
+  const ensureEvent = (name: string, entry: { type: string; command: string }, matcher = "") => {
     const existing = Array.isArray(hooks[name]) ? (hooks[name] as unknown[]) : [];
     const filtered = existing.filter((row) => {
       if (!row || typeof row !== "object") return true;
@@ -46,7 +46,7 @@ function mergeClaudeHooks(settingsPath: string): string {
     hooks[name] = [
       ...filtered,
       {
-        matcher: "",
+        matcher,
         hooks: [entry],
       },
     ];
@@ -56,6 +56,8 @@ function mergeClaudeHooks(settingsPath: string): string {
   ensureEvent("SessionStart", fullHook);
   ensureEvent("UserPromptSubmit", fullHook);
   ensureEvent("Stop", fullHook);
+  // New-file guard: check for existing code before the agent creates a file.
+  ensureEvent("PreToolUse", fullHook, "Write");
   // Lightweight session touch remains useful if UserPromptSubmit payload is sparse
   ensureEvent("Notification", track);
   settings.hooks = hooks;

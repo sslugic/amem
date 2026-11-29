@@ -22,6 +22,12 @@ export type AmemPolicy = {
   skill_write_approval: boolean;
   /** Let session-end suggest skills worth writing up. */
   skill_capture: boolean;
+  /**
+   * Before an agent creates a new source file that looks like existing code: "nudge" turns
+   * the first attempt away with the matching modules (a retry goes through), "warn" only
+   * adds them as context, "off" does nothing.
+   */
+  new_file_guard: "nudge" | "warn" | "off";
 };
 
 export type PolicySource = {
@@ -55,6 +61,7 @@ export const DEFAULT_POLICY: AmemPolicy = {
   skills_enabled: true,
   skill_write_approval: false,
   skill_capture: true,
+  new_file_guard: "nudge",
 };
 
 let cached: LoadedPolicy | null = null;
@@ -104,6 +111,14 @@ export function parsePolicyToml(raw: string): Partial<AmemPolicy> {
       case "ui_bind":
         out.ui_bind = parseString(valueRaw, key, i + 1);
         break;
+      case "new_file_guard": {
+        const v = parseString(valueRaw, key, i + 1);
+        if (v !== "nudge" && v !== "warn" && v !== "off") {
+          throw new Error(`Policy new_file_guard on line ${i + 1} must be "nudge", "warn" or "off"`);
+        }
+        out.new_file_guard = v;
+        break;
+      }
       case "allowed_platforms":
       case "allowed_remote_hosts":
       case "deny_claim_patterns":
@@ -170,6 +185,7 @@ function mergePolicy(base: AmemPolicy, overlay: Partial<AmemPolicy>): AmemPolicy
     skills_enabled: overlay.skills_enabled ?? base.skills_enabled,
     skill_write_approval: overlay.skill_write_approval ?? base.skill_write_approval,
     skill_capture: overlay.skill_capture ?? base.skill_capture,
+    new_file_guard: overlay.new_file_guard ?? base.new_file_guard,
   };
 }
 
