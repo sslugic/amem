@@ -6,3 +6,12 @@ dist/
 .amem-export/
 shop/.env
 shop/.data/
+
+# reranker dataset tooling: generated data, LLM cache and venv stay local
+tools/reranker-data/out/
+tools/reranker-data/cache/
+tools/reranker-data/.venv/
+tools/reranker-data/cache-dryrun/
+tools/reranker-data/out-dryrun/
+tools/reranker-data/run.log
+tools/reranker-data/__pycache__/
