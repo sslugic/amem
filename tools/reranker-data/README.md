@@ -15,3 +15,13 @@ npm run build                                   # from the repo root
 The API key comes from `ANTHROPIC_API_KEY`, or from the macOS Keychain item `anthropic-api-key-amem`. A run stops before starting if its estimate is over `--budget` (default $30).
 
 Output in `out/`: `train`/`validation`/`test` as JSONL and Parquet (split by project), `facts.jsonl`, `projects.jsonl` and `report.json` with the quality checks and amem's baseline on the test split. `bench/retrieval.json` is read only for the leakage check and is never used for training. `cache/`, `out/` and `.venv/` stay out of git.
+
+## Training and evaluating the reranker
+
+```bash
+.venv/bin/pip install torch sentence-transformers datasets accelerate
+.venv/bin/python train.py                    # fine-tunes cross-encoder/ms-marco-MiniLM-L6-v2, ~13 min on Apple silicon
+.venv/bin/python evaluate.py --model models/amem-reranker-minilm
+```
+
+`evaluate.py` scores the model the way amem would use it: it rescores amem's own top-20 for each query (from `mine.mjs`), on the test split and on the hand-written benchmark, and picks a "say nothing" score threshold on the validation split. Models are written to `models/` (gitignored).
