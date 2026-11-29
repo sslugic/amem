@@ -1,3 +1,4 @@
+import { declaredFiles, declareNewFiles } from "../new-file-guard.js";
 import { homedir } from "node:os";
 import { readVersion } from "../attest.js";
 import { currentInstall, findInstalls, hostLaunches, installIssues } from "../install-check.js";
@@ -1473,6 +1474,15 @@ export function handleApi(req: ApiRequest): ApiResponse {
         : (searchParams.get("files") || "").split(",").filter(Boolean);
     const maxTokens = bodyNumber(body, "max_tokens") ?? (Number(searchParams.get("max_tokens")) || undefined);
     return ok(buildBootstrap(target, { files, text: bodyField(body, "text") || searchParams.get("text") || "", maxTokens }));
+  }
+
+  if (method === "POST" && pathname === "/api/declare-files") {
+    if (!repo) return err(400, "Unknown workspace. Pass workspace, or run amem init.");
+    const raw = body && typeof body === "object" ? (body as { paths?: unknown }).paths : undefined;
+    const paths = Array.isArray(raw) ? raw.filter((p): p is string => typeof p === "string") : [];
+    if (paths.length === 0) return err(400, "paths required: the new files you plan to create");
+    const result = declareNewFiles(repo.root_path, paths);
+    return ok({ ...result, planned: declaredFiles(repo.root_path), expires_in_hours: 24 });
   }
 
   if (method === "POST" && pathname === "/api/import") {

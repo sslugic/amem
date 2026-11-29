@@ -413,6 +413,8 @@ Agents working across sessions tend to write a brand-new module instead of exten
 | `"warn"` | The matches are added as context; the write is never stopped. |
 | `"off"` | No check. |
 
+**Planned new files are never stopped.** Files the agent says up front it will create skip the check for 24 hours: paths named in a Claude Code plan (when it leaves plan mode) or in its todo list are picked up automatically, and any agent can list them with the `amem_declare_files` MCP tool (`{ "paths": ["src/payments/webhook.ts"] }`). Only paths inside the repo that do not exist yet are recorded; the list lives in `~/.amem/cache/guard`.
+
 The symbol index is built from `git ls-files` with a regex per language (TypeScript/JavaScript, Python, Go, Ruby, Rust, Java, Kotlin, C#, Swift, PHP) and cached in `~/.amem/cache/symbols`, refreshed by file size and modification time. Nothing leaves the machine. `amem_bootstrap` uses the same index for its **Code map** section: the repo's main folders with a few of their exported names.
 
 An unreadable `policy.toml` forces `skill_write_approval` on. `amem doctor --attest` reports

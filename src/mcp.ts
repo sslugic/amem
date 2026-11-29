@@ -117,6 +117,19 @@ const TOOLS = [
     },
   },
   {
+    name: "amem_declare_files",
+    description:
+      "Before creating new source files, list the ones your plan needs. amem checks each new file against existing code and turns away likely duplicates once; declared files are always let through. Planned files from plan mode and todo lists are picked up automatically in Claude Code. Lasts 24 hours.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        paths: { type: "array", items: { type: "string" }, description: "New files, relative to the repo root" },
+        workspace: { type: "string" },
+      },
+      required: ["paths"],
+    },
+  },
+  {
     name: "amem_supersede",
     description:
       "Retire outdated claims so they stop appearing in context: marks them superseded (kept for history, not served). Pass `by` with the claim id that replaces them, if any.",
@@ -590,6 +603,11 @@ function runTool(name: string, args: Record<string, unknown>, fallbackWorkspace?
     );
     if (result.status >= 400) return textResult(JSON.stringify(result.body), true);
     return textResult(JSON.stringify(result.body));
+  }
+  if (name === "amem_declare_files") {
+    const result = api("POST", "/api/declare-files", { paths: args.paths }, { workspace });
+    if (result.status >= 400) return apiResult(result);
+    return jsonResult(result.body);
   }
   if (name === "amem_supersede") {
     const result = api("POST", "/api/supersede", { ids: args.ids, by: args.by, workspace }, { workspace });

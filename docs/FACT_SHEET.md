@@ -46,7 +46,7 @@ Hooks (Claude Code `SessionStart` / `UserPromptSubmit`, Cursor rules) hand the a
 - `amem_bootstrap` (CLI: `amem bootstrap`) returns one startup payload: top global rules, the project's pinned and freshest facts, active tasks (`doing` first), a short code map (main folders and their exported names), and one-line skill hints.
 
 ### New-file guard (Claude Code)
-- Before the agent creates a source file, a `PreToolUse` hook checks the repo's tracked files and exported names (regex index, cached locally) for modules that already do the job. In the default `nudge` mode the first attempt is turned away with the matches; a retry goes through. `warn` only adds context; `off` disables it (`new_file_guard` in `~/.amem/policy.toml`).
+- Before the agent creates a source file, a `PreToolUse` hook checks the repo's tracked files and exported names (regex index, cached locally) for modules that already do the job. In the default `nudge` mode the first attempt is turned away with the matches; a retry goes through. Files named in a plan or todo list, or declared with `amem_declare_files`, are let through for 24 hours. `warn` only adds context; `off` disables it (`new_file_guard` in `~/.amem/policy.toml`).
 - It is packed to `max_tokens` (default **350**; it measured 313 tokens on a real memory of 3,400 facts).
 
 ### Token-budgeted retrieval (`max_tokens`)

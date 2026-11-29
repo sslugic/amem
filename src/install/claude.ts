@@ -57,7 +57,8 @@ function mergeClaudeHooks(settingsPath: string): string {
   ensureEvent("UserPromptSubmit", fullHook);
   ensureEvent("Stop", fullHook);
   // New-file guard: check for existing code before the agent creates a file.
-  ensureEvent("PreToolUse", fullHook, "Write");
+  // Plans and todo lists declare the new files they will create, so those are let through.
+  ensureEvent("PreToolUse", fullHook, "Write|ExitPlanMode|TodoWrite");
   // Lightweight session touch remains useful if UserPromptSubmit payload is sparse
   ensureEvent("Notification", track);
   settings.hooks = hooks;

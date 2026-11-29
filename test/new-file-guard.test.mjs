@@ -117,6 +117,70 @@ test("installing for Claude Code registers the guard on Write", () => {
   const settings = JSON.parse(readFileSync(join(claudeHome, "settings.json"), "utf8"));
   const pre = settings.hooks.PreToolUse;
   assert.equal(pre.length, 1);
-  assert.equal(pre[0].matcher, "Write");
+  assert.equal(pre[0].matcher, "Write|ExitPlanMode|TodoWrite");
   assert.match(pre[0].hooks[0].command, /amem.* hook$/);
+});
+
+const { extractPlannedPaths, declareNewFiles, declaredFiles } = await import("../dist/new-file-guard.js");
+
+test("extractPlannedPaths finds source files with a folder in plan text", () => {
+  const plan = "## Plan\n1. Add `src/payments/stripeWebhook.ts` for the webhook.\n2. Update src/billing/PaymentService.ts\n- tests in test/stripe.test.ts\n- see docs/README.md, and ./lib/util/x.py.\nNot a path: v1.2.ts or package.json";
+  assert.deepEqual(extractPlannedPaths(plan).sort(), [
+    "lib/util/x.py",
+    "src/billing/PaymentService.ts",
+    "src/payments/stripeWebhook.ts",
+    "test/stripe.test.ts",
+  ]);
+});
+
+test("files named in a plan or todo list are let through; others are still checked", () => {
+  const root = shopRepo();
+  const home = mkdtempSync(join(tmpdir(), "amem-home-"));
+  const plan = hook(root, home, {
+    hook_event_name: "PreToolUse",
+    session_id: "p1",
+    cwd: root,
+    tool_name: "ExitPlanMode",
+    tool_input: { plan: "1. Create `src/payments/stripeWebhook.ts` and wire it to PaymentService." },
+  });
+  assert.equal(plan.hookSpecificOutput, undefined, "plan capture never blocks");
+  assert.equal(hook(root, home, write(root, "src/payments/stripeWebhook.ts", "", "p1")).hookSpecificOutput, undefined, "planned file goes through");
+  assert.equal(hook(root, home, write(root, "src/payments/stripeWebhook.ts", "", "other")).hookSpecificOutput, undefined, "planned files hold across sessions");
+  assert.equal(hook(root, home, write(root, "src/payments/stripePayment.ts", "", "p1")).hookSpecificOutput?.permissionDecision, "deny", "unplanned look-alike is still checked");
+
+  hook(root, home, {
+    hook_event_name: "PreToolUse",
+    session_id: "p1",
+    cwd: root,
+    tool_name: "TodoWrite",
+    tool_input: { todos: [{ content: "Add src/billing/refundQueue.ts", status: "pending" }] },
+  });
+  assert.equal(hook(root, home, write(root, "src/billing/refundQueue.ts", "", "p1")).hookSpecificOutput, undefined, "todo-listed file goes through");
+});
+
+test("declareNewFiles keeps new files in the repo and skips the rest; the API route uses it", async () => {
+  const root = shopRepo();
+  const home = mkdtempSync(join(tmpdir(), "amem-home-"));
+  const prev = process.env.AMEM_HOME;
+  process.env.AMEM_HOME = home;
+  try {
+    const r = declareNewFiles(root, ["src/payments/new.ts", "./src/api/orders.ts", "../elsewhere/x.ts", join(root, "src/payments/abs.ts")]);
+    assert.deepEqual(r.declared.sort(), ["src/payments/abs.ts", "src/payments/new.ts"]);
+    assert.deepEqual(r.skipped.map((s) => s.reason).sort(), ["already exists", "outside this repository"]);
+    assert.deepEqual(declaredFiles(root), ["src/payments/abs.ts", "src/payments/new.ts"]);
+
+    const { detectRepoIdentity } = await import("../dist/repo-identity.js");
+    const { upsertRepo } = await import("../dist/db.js");
+    const { handleApi } = await import("../dist/api/routes.js");
+    upsertRepo(detectRepoIdentity(root), "claude");
+    const res = handleApi({ method: "POST", pathname: "/api/declare-files", searchParams: new URLSearchParams(), body: { paths: ["src/search/index.ts"] }, cwd: root });
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.declared, ["src/search/index.ts"]);
+    assert.ok(res.body.planned.includes("src/payments/new.ts"));
+    const bad = handleApi({ method: "POST", pathname: "/api/declare-files", searchParams: new URLSearchParams(), body: {}, cwd: root });
+    assert.equal(bad.status, 400);
+  } finally {
+    if (prev === undefined) delete process.env.AMEM_HOME;
+    else process.env.AMEM_HOME = prev;
+  }
 });

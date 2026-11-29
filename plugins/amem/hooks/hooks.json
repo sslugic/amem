@@ -23,7 +23,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Write",
+        "matcher": "Write|ExitPlanMode|TodoWrite",
         "hooks": [
           {
             "type": "command",
