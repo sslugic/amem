@@ -26,7 +26,7 @@ import { captureSkillRevision, captureSkillSuggestion } from "./skill-capture.js
 import { redactSecrets } from "./secret-detect.js";
 import { recordActivity } from "./activity-log.js";
 import { isOff } from "./toggle.js";
-import { guardNewFile } from "./new-file-guard.js";
+import { declareFromPlan, guardNewFile } from "./new-file-guard.js";
 
 export type HookPayload = {
   hook_event_name?: string;
@@ -43,7 +43,7 @@ export type HookPayload = {
   stop_hook_active?: boolean;
   /** Claude Code PreToolUse: the tool about to run and its input. */
   tool_name?: string;
-  tool_input?: { file_path?: string; content?: string } & Record<string, unknown>;
+  tool_input?: { file_path?: string; content?: string; plan?: string; todos?: unknown } & Record<string, unknown>;
 };
 
 export type HookResponse = Record<string, unknown>;
@@ -313,7 +313,21 @@ function handleHookPayloadInner(raw: string): HookResponse {
 
   // Claude Code is about to create a file: check whether existing code already does this.
   if (rawEvent.trim() === "PreToolUse") {
-    if (platform !== "claude" || payload.tool_name !== "Write") return { continue: true };
+    if (platform !== "claude") return { continue: true };
+    const root = repo.root_path || cwd;
+    // A plan or todo list names the files it will create: those are never turned away.
+    if (payload.tool_name === "ExitPlanMode" || payload.tool_name === "TodoWrite") {
+      const input = payload.tool_input ?? {};
+      const text =
+        typeof input.plan === "string"
+          ? input.plan
+          : Array.isArray(input.todos)
+            ? input.todos.map((t) => (t && typeof t === "object" ? String((t as { content?: unknown }).content ?? "") : "")).join("\n")
+            : "";
+      if (text) declareFromPlan(root, text);
+      return { continue: true };
+    }
+    if (payload.tool_name !== "Write") return { continue: true };
     const filePath = typeof payload.tool_input?.file_path === "string" ? payload.tool_input.file_path : "";
     if (!filePath) return { continue: true };
     const verdict = guardNewFile({

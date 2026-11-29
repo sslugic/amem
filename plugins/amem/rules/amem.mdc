@@ -27,6 +27,7 @@ without looking.
 - The **Why:** line explains ranking. It is explainability, not proof.
 - `amem_remember "<fact>"` — store a durable, anchored fact when you learn one. Facts about the repo, not chat filler.
 - When a fact replaces an older one (new status, fixed bug, changed decision), pass the old ids in `supersedes`; if the response lists `possiblySupersedes` that are now wrong, retire them with `amem_supersede`.
+- Prefer extending existing modules over creating new files. When a task needs new source files, list them first with `amem_declare_files` so amem's new-file check lets them through.
 
 ### 3. Skills — procedures worth repeating
 - A `## Relevant skills` section lists names only. If one applies, call `amem_skill_view` to load it **before** working the problem out yourself.

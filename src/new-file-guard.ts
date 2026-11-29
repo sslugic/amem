@@ -82,6 +82,106 @@ function realish(p: string): string {
   }
 }
 
+/** Line a file up with the repo root however each path was spelled (symlinks, 8.3 names). */
+function alignToRoot(rootIn: string, abs: string): { root: string; rel: string } | null {
+  for (const r of [realish(rootIn), rootIn]) {
+    for (const f of [realish(abs), abs]) {
+      const candidate = relative(r, f);
+      if (candidate && !candidate.startsWith("..") && !isAbsolute(candidate)) {
+        return { root: r, rel: candidate.split(sep).join("/") };
+      }
+    }
+  }
+  return null;
+}
+
+// --- Planned new files --------------------------------------------------------------
+// Files the agent said up front it would create (in its plan, its todo list, or through
+// amem_declare_files) are never turned away. Kept per repo for a day.
+
+const DECLARED_TTL_MS = 24 * 60 * 60 * 1000;
+
+function declaredPath(root: string): string {
+  const key = createHash("sha256").update(realish(root)).digest("hex").slice(0, 16);
+  return join(amemHome(), "cache", "guard", `declared-${key}.json`);
+}
+
+function readDeclared(root: string): Record<string, number> {
+  try {
+    const raw = JSON.parse(readFileSync(declaredPath(root), "utf8")) as unknown;
+    if (!raw || typeof raw !== "object") return {};
+    const now = Date.now();
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (typeof v === "number" && v > now) out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function isDeclared(root: string, rel: string): boolean {
+  return rel in readDeclared(root);
+}
+
+/** Planned new files for a repo that have not expired. */
+export function declaredFiles(root: string): string[] {
+  return Object.keys(readDeclared(root)).sort();
+}
+
+export type DeclareResult = { declared: string[]; skipped: Array<{ path: string; reason: string }> };
+
+/** Record files the agent plans to create, so the guard lets them through. */
+export function declareNewFiles(root: string, paths: string[]): DeclareResult {
+  const result: DeclareResult = { declared: [], skipped: [] };
+  const current = readDeclared(root);
+  const until = Date.now() + DECLARED_TTL_MS;
+  for (const raw of paths.slice(0, 200)) {
+    const p = String(raw ?? "").trim().replace(/^\.\//, "");
+    if (!p) continue;
+    const abs = isAbsolute(p) ? p : join(root, p);
+    const aligned = alignToRoot(root, abs);
+    if (!aligned) {
+      result.skipped.push({ path: p, reason: "outside this repository" });
+      continue;
+    }
+    if (existsSync(abs)) {
+      result.skipped.push({ path: aligned.rel, reason: "already exists" });
+      continue;
+    }
+    current[aligned.rel] = until;
+    result.declared.push(aligned.rel);
+  }
+  try {
+    const file = declaredPath(root);
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    writeFileSync(file, JSON.stringify(current), { mode: 0o600 });
+  } catch {
+    /* without the list the guard just asks once */
+  }
+  return result;
+}
+
+const PLANNED_PATH =
+  /(?:^|[\s`'"(\[])((?:\.{0,2}\/)?(?:[\w@.-]+\/)+[\w@.-]+\.(?:m?[jt]sx?|c[jt]s|py|go|rb|rs|java|kt|swift|cs|php))(?=$|[\s`'"),:;.\]])/gm;
+
+/** File paths mentioned in a plan or todo list (source files with a folder). */
+export function extractPlannedPaths(text: string): string[] {
+  const out = new Set<string>();
+  for (const m of String(text ?? "").matchAll(PLANNED_PATH)) {
+    const p = (m[1] ?? "").replace(/^\.\//, "");
+    if (p && !p.startsWith("../")) out.add(p);
+  }
+  return [...out].slice(0, 200);
+}
+
+/** Declare the files a plan says it will create (the ones that do not exist yet). */
+export function declareFromPlan(root: string, text: string): DeclareResult {
+  const paths = extractPlannedPaths(text).filter((p) => !existsSync(isAbsolute(p) ? p : join(root, p)));
+  return declareNewFiles(root, paths);
+}
+
 const FACT_KINDS = new Set(["structure", "decision", "convention", "constraint", "howto", "rule"]);
 
 function relatedFacts(repo: RepoRow, rel: string): string[] {
@@ -114,21 +214,10 @@ export function guardNewFile(opts: {
     if (mode === "off") return null;
     const abs = isAbsolute(opts.filePath) ? opts.filePath : join(opts.root, opts.filePath);
     if (existsSync(abs)) return null;
-    // Line the file up with the repo root however each path was spelled (symlinks, 8.3 names).
-    let root = "";
-    let rel = "";
-    for (const r of [realish(opts.root), opts.root]) {
-      for (const f of [realish(abs), abs]) {
-        const candidate = relative(r, f);
-        if (candidate && !candidate.startsWith("..") && !isAbsolute(candidate)) {
-          root = r;
-          rel = candidate.split(sep).join("/");
-          break;
-        }
-      }
-      if (rel) break;
-    }
-    if (!rel) return null;
+    const aligned = alignToRoot(opts.root, abs);
+    if (!aligned) return null;
+    const { root, rel } = aligned;
+    if (isDeclared(root, rel)) return null;
     if (mode === "nudge" && alreadyNudged(opts.session, rel)) return null;
 
     const index = buildSymbolIndex(root);
@@ -146,7 +235,7 @@ export function guardNewFile(opts: {
     if (facts.length) lines.push("Remembered about this area:", ...facts.map((f) => `- ${f}`));
     if (mode === "nudge") {
       lines.push(
-        `Extend one of these if it fits, and name the module you are extending. If \`${basename(rel)}\` really needs to be new, write it again and amem will let it through.`,
+        `Extend one of these if it fits, and name the module you are extending. If \`${basename(rel)}\` really needs to be new (for example it is in your plan), write it again and amem will let it through; amem_declare_files lists planned new files up front so they are never stopped.`,
       );
       rememberNudge(opts.session, rel);
       return { mode, action: "deny", text: lines.join("\n"), similar, facts };

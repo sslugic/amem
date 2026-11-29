@@ -96,7 +96,7 @@ put(`${P}/hooks/hooks.json`, {
   hooks: {
     SessionStart: [{ hooks: [fullHook] }],
     UserPromptSubmit: [{ hooks: [fullHook] }],
-    PreToolUse: [{ matcher: "Write", hooks: [fullHook] }],
+    PreToolUse: [{ matcher: "Write|ExitPlanMode|TodoWrite", hooks: [fullHook] }],
     Stop: [{ hooks: [fullHook] }],
   },
 });
