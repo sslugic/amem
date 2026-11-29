@@ -71,9 +71,14 @@ function realish(p: string): string {
     head = up;
   }
   try {
-    return join(realpathSync(head), ...tail);
+    // .native expands Windows 8.3 short names (RUNNER~1) the way the bound root was stored.
+    return join(realpathSync.native(head), ...tail);
   } catch {
-    return p;
+    try {
+      return join(realpathSync(head), ...tail);
+    } catch {
+      return p;
+    }
   }
 }
 
@@ -109,9 +114,21 @@ export function guardNewFile(opts: {
     if (mode === "off") return null;
     const abs = isAbsolute(opts.filePath) ? opts.filePath : join(opts.root, opts.filePath);
     if (existsSync(abs)) return null;
-    const root = realish(opts.root);
-    const rel = relative(root, realish(abs)).split(sep).join("/");
-    if (rel.startsWith("..")) return null;
+    // Line the file up with the repo root however each path was spelled (symlinks, 8.3 names).
+    let root = "";
+    let rel = "";
+    for (const r of [realish(opts.root), opts.root]) {
+      for (const f of [realish(abs), abs]) {
+        const candidate = relative(r, f);
+        if (candidate && !candidate.startsWith("..") && !isAbsolute(candidate)) {
+          root = r;
+          rel = candidate.split(sep).join("/");
+          break;
+        }
+      }
+      if (rel) break;
+    }
+    if (!rel) return null;
     if (mode === "nudge" && alreadyNudged(opts.session, rel)) return null;
 
     const index = buildSymbolIndex(root);
