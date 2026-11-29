@@ -3,6 +3,7 @@
  * keyword scoring otherwise, blended with recency, usage and pins, and packed into an
  * optional token budget. Also the compact session-start payload (amem_bootstrap).
  */
+import { buildSymbolIndex, codeMap } from "./symbols.js";
 import { readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import {
@@ -327,7 +328,7 @@ export type BootstrapPayload = {
   tokens: number;
   maxTokens: number;
   truncated: boolean;
-  counts: { rules: number; facts: number; tasks: number; skills: number };
+  counts: { rules: number; facts: number; tasks: number; skills: number; codeMap: number };
   skillHints: SkillHint[];
 };
 
@@ -372,6 +373,18 @@ export function buildBootstrap(
     skillHints = [];
   }
 
+  // Where code already lives, so the agent extends it instead of inventing a new module.
+  let mapLines: string[] = [];
+  try {
+    if (project?.root_path) {
+      mapLines = codeMap(buildSymbolIndex(project.root_path), 6).map(
+        (m) => `- \`${m.dir === "." ? "./" : `${m.dir}/`}\` (${m.files} file${m.files === 1 ? "" : "s"})${m.symbols.length ? `: ${m.symbols.join(", ")}` : ""}`,
+      );
+    }
+  } catch {
+    mapLines = [];
+  }
+
   type Line = { section: string; text: string; tokens: number };
   const line = (section: string, text: string): Line => ({ section, text, tokens: estimateTokensFromText(text) + 1 });
   const lines: Line[] = [];
@@ -380,6 +393,7 @@ export function buildBootstrap(
     ["Global rules", rules.map((c) => `- ${clipText(c.text.replace(/\s+/g, " "), 160)}`)],
     ["Active tasks", tasks.map((t) => `- [${t.status}] ${clipText(t.title, 100)} \`${t.id}\``)],
     ["Project facts", facts.map((c) => `- ${clipText(c.text.replace(/\s+/g, " "), 160)}`)],
+    ["Code map", mapLines],
     [
       "Skill hints",
       skillHints.map((h) => `- **${h.name}** (${h.match}) — ${clipText(h.summary, 90)}`),
@@ -413,7 +427,7 @@ export function buildBootstrap(
     tokens: estimateTokensFromText(markdown),
     maxTokens,
     truncated: packed.truncated,
-    counts: { rules: count("Global rules"), facts: count("Project facts"), tasks: count("Active tasks"), skills: count("Skill hints") },
+    counts: { rules: count("Global rules"), facts: count("Project facts"), tasks: count("Active tasks"), skills: count("Skill hints"), codeMap: count("Code map") },
     skillHints,
   };
 }

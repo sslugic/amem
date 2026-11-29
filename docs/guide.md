@@ -403,6 +403,18 @@ credentials and prompt-injection patterns before any write. Three policy keys co
 | `skill_write_approval` | `false` | Stage agent writes for review instead of writing to disk |
 | `skill_capture` | `true` | Allow session-end skill suggestions |
 
+### New-file guard
+
+Agents working across sessions tend to write a brand-new module instead of extending the one that already exists. Before Claude Code creates a source file (a `Write` to a path that does not exist yet), amem's `PreToolUse` hook compares the new path, and any names declared in it, with the repo's tracked source files and their exported names, plus remembered structure facts. Tests, vendored code and non-source files are never checked, and edits to existing files are never touched.
+
+| `new_file_guard` | Effect |
+| --- | --- |
+| `"nudge"` (default) | The first attempt to create a likely duplicate is turned away with the matching modules and the reason; the agent extends one of them or writes the file again, which goes through. Asked once per file per session. |
+| `"warn"` | The matches are added as context; the write is never stopped. |
+| `"off"` | No check. |
+
+The symbol index is built from `git ls-files` with a regex per language (TypeScript/JavaScript, Python, Go, Ruby, Rust, Java, Kotlin, C#, Swift, PHP) and cached in `~/.amem/cache/symbols`, refreshed by file size and modification time. Nothing leaves the machine. `amem_bootstrap` uses the same index for its **Code map** section: the repo's main folders with a few of their exported names.
+
 An unreadable `policy.toml` forces `skill_write_approval` on. `amem doctor --attest` reports
 every installed skill with a content hash, so you can diff what agents are being told to do.
 

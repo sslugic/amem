@@ -92,10 +92,11 @@ put(`${P}/.mcp.json`, { mcpServers: { amem: NPX_MCP } });
 // Same schema for Claude Code and Codex desktop (Codex asks the user to trust hooks first).
 const fullHook = { type: "command", command: hookCmd("hook") };
 put(`${P}/hooks/hooks.json`, {
-  description: "amem: hand the agent ranked memory at session start and on each prompt; capture what it learned at the end.",
+  description: "amem: hand the agent ranked memory at session start and on each prompt, check for existing code before it creates a file, and capture what it learned at the end.",
   hooks: {
     SessionStart: [{ hooks: [fullHook] }],
     UserPromptSubmit: [{ hooks: [fullHook] }],
+    PreToolUse: [{ matcher: "Write", hooks: [fullHook] }],
     Stop: [{ hooks: [fullHook] }],
   },
 });
