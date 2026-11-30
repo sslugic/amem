@@ -98,6 +98,9 @@ function startWorker() {
   const w = new Worker(join(here, "rerank-worker.js"), {
     workerData: { home: rerankHome(), modelPath: modelPath(), tokenizerPath: tokenizerPath(), signal: sab, port: port2 },
     transferList: [port2],
+    // Don't inherit the parent's Node flags: some (e.g. --input-type from `node -e`) stop a
+    // worker from starting, and reranking would silently fall back.
+    execArgv: [],
   });
   w.unref();
   port1.unref();
