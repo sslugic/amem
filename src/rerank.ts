@@ -200,7 +200,7 @@ async function download(name: string, log: (s: string) => void): Promise<void> {
 }
 
 /** Install the runtime and model, check that scoring works, then turn reranking on. */
-export async function enableRerank(log: (s: string) => void = console.log): Promise<void> {
+export async function enableRerank(log: (s: string) => void = (s) => process.stdout.write(`${s}\n`)): Promise<void> {
   const managed = loadPolicy().sources.some((s) => s.applied && (s.role === "system" || s.role === "env"));
   if (managed) throw new Error("Reranking is controlled by a managed policy on this machine.");
   const home = rerankHome();
