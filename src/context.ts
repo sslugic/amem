@@ -1,3 +1,4 @@
+import { RERANK_CANDIDATES, RERANK_THRESHOLD, rerankDoc, rerankScores, rerankStatus } from "./rerank.js";
 import { contentTokens, matchesTopic, topicDocFreq, topicTokens, topicWords, wordHit } from "./search.js";
 import { basename } from "node:path";
 import {
@@ -119,6 +120,8 @@ export type BuildContextOptions = {
   strict?: boolean;
   /** Leave out this session's own chat notes: the agent already has them. */
   sessionId?: string;
+  /** Skip the optional reranker even when it is on (used for its own fallback and the benchmark). */
+  noRerank?: boolean;
 };
 
 /** "What did I do yesterday / this week / for standup": recent dated work is the answer. */
@@ -289,6 +292,11 @@ function buildContextUnpassed(
   const limit = opts.limit ?? 12;
   const rootPath = opts.rootPath;
   const includePersonal = opts.includePersonal !== false;
+  // With the reranker on, gather a wider pool without the topic-word gate and let the model
+  // decide what is relevant (and, for prompt injection, whether anything is).
+  const rerankOn = !opts.noRerank && rerankStatus().active;
+  const strictGate = opts.strict && !rerankOn;
+  const pool = rerankOn ? Math.max(limit, RERANK_CANDIDATES) : limit;
 
   // Rank on the words that name the topic: "how do I add a column" is about columns,
   // and "add" would otherwise match every memory that says "do not add …".
@@ -319,7 +327,7 @@ function buildContextUnpassed(
   // Strict: a claim must name the topic, or answer a time question by date. Naming
   // another repo counts on its own, even when this repo's memory never uses that word.
   const onTopic = (text: string, reasons: string[] = []): boolean =>
-    !opts.strict ||
+    !strictGate ||
     reasons.includes("timely") ||
     scopeNames.some((n) => wordHit(text.toLowerCase(), n)) ||
     matchesTopic(text, topics, docFreq, allActive.length);
@@ -339,8 +347,8 @@ function buildContextUnpassed(
 
   // If no keyword/FTS/embed hits, return newest fresh-leaning claims as weak fallback
   let selected: RankedClaim[] =
-    scored.length > 0 || opts.strict
-      ? dropSupersededUpdates(scored).slice(0, limit)
+    scored.length > 0 || strictGate
+      ? dropSupersededUpdates(scored).slice(0, pool)
       : allActive.slice(0, Math.min(5, limit)).map((c) => {
           const freshness = assessClaimFreshness(rootPath, c);
           const reasons = ["fallback:recent"];
@@ -381,7 +389,7 @@ function buildContextUnpassed(
             [...selected, ...personalRanked].sort(
               (a, b) => b.score - a.score || b.updated_at.localeCompare(a.updated_at),
             ),
-          ).slice(0, limit);
+          ).slice(0, pool);
         }
       }
     }
@@ -437,8 +445,22 @@ function buildContextUnpassed(
     const namedTop = dropSupersededUpdates(fromNamed).slice(0, cap);
     if (namedTop.length > 0) {
       const ids = new Set(namedTop.map((c) => c.id));
-      selected = [...namedTop, ...selected.filter((c) => !ids.has(c.id)).slice(0, limit - namedTop.length)];
+      selected = [...namedTop, ...selected.filter((c) => !ids.has(c.id)).slice(0, pool - namedTop.length)];
     }
+  }
+
+  if (rerankOn) {
+    const scores = rerankScores(
+      query,
+      selected.map((c) => rerankDoc(c.text, anchorList(c.code_anchors))),
+    );
+    // The model is unavailable or too slow: answer exactly as amem would without it.
+    if (!scores) return buildContextUnpassed(repoId, query, { ...opts, noRerank: true });
+    selected = selected
+      .map((c, i) => ({ ...c, score: scores[i]!, reasons: [...c.reasons, `rerank:${scores[i]!.toFixed(2)}`] }))
+      .sort((a, b) => b.score - a.score)
+      .filter((c) => !opts.strict || c.score >= RERANK_THRESHOLD)
+      .slice(0, limit);
   }
 
   const edges = listEdges(repoId);
@@ -943,4 +965,13 @@ export function renderContextWithinBudget(packet: ContextPacket, maxTokens?: num
     markdown = `${cut.slice(0, Math.max(0, cut.lastIndexOf("\n")))}\n_…clipped to max_tokens=${maxTokens}._`;
   }
   return { markdown, tokens: estimateTokensFromText(markdown), truncated: true, dropped };
+}
+
+function anchorList(raw: string | null | undefined): string[] {
+  try {
+    const v = JSON.parse(raw || "[]") as unknown;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
 }

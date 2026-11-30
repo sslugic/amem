@@ -3,7 +3,7 @@
 // Measures what the agent actually receives: the prompt hook (strict) and amem_context
 // (loose). Runs in a throwaway AMEM_HOME, so it never touches real memory.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
@@ -12,11 +12,16 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 // Windows needs file:// URLs for import(); a bare D:\ path is read as a URL scheme.
 const dist = (name) => pathToFileURL(join(root, "dist", name)).href;
 
-export async function runBench(file = join(root, "bench", "retrieval.json")) {
+export async function runBench(file = join(root, "bench", "retrieval.json"), opts = {}) {
   const data = JSON.parse(readFileSync(file, "utf8"));
   const home = mkdtempSync(join(tmpdir(), "amem-bench-home-"));
   const repoDir = mkdtempSync(join(tmpdir(), "amem-bench-repo-"));
   const prevHome = process.env.AMEM_HOME;
+  // --rerank: use the reranker installed in the real home (amem rerank enable).
+  if (opts.rerank) {
+    process.env.AMEM_RERANK_HOME ||= join(prevHome || join(homedir(), ".amem"), "rerank");
+    process.env.AMEM_RERANK = "1";
+  }
   process.env.AMEM_HOME = home;
   try {
     execFileSync("git", ["init", "-q"], { cwd: repoDir });
@@ -81,7 +86,8 @@ export async function runBench(file = join(root, "bench", "retrieval.json")) {
 const pct = (n) => `${Math.round(n * 100)}%`;
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const r = await runBench();
+  const r = await runBench(undefined, { rerank: process.argv.includes("--rerank") });
+  if (process.argv.includes("--rerank")) console.log("(with the local reranker)\n");
   console.log(`Retrieval benchmark: ${r.memories} memories, ${r.prompt.specific} topic questions, ${r.prompt.vague} vague prompts\n`);
   console.log("| Path | Right memory first | Right memory in top 3 | Vague prompts given memory |");
   console.log("|---|---|---|---|");

@@ -45,6 +45,10 @@ Hooks (Claude Code `SessionStart` / `UserPromptSubmit`, Cursor rules) hand the a
 - Scopes are `global`, a personal workspace whose rules reach every project, and `project:<path>`, the repo or workspace bound at that path. Facts marked private (`kind: private`) never reach work projects.
 - `amem_bootstrap` (CLI: `amem bootstrap`) returns one startup payload: top global rules, the project's pinned and freshest facts, active tasks (`doing` first), a short code map (main folders and their exported names), and one-line skill hints.
 
+### Optional reranker
+- `amem rerank enable` installs onnxruntime-node and a 23 MB int8 cross-encoder ([iamem/amem-reranker-minilm](https://huggingface.co/iamem/amem-reranker-minilm), pinned revision, SHA-256 checked) into `~/.amem/rerank`. It rescores amem's top 20 memories per prompt locally (~0.1 s) and drops them all when none clears the relevance threshold.
+- Held-out test split (1,497 reworded questions): prompt hook right-memory-first 34.3% → 63.1%, top-3 47.6% → 72.7%, vague prompts given nothing 96.2% → 98.8%. Off by default; falls back to normal ranking on any failure.
+
 ### New-file guard (Claude Code)
 - Before the agent creates a source file, a `PreToolUse` hook checks the repo's tracked files and exported names (regex index, cached locally) for modules that already do the job. In the default `nudge` mode the first attempt is turned away with the matches; a retry goes through. Files named in a plan or todo list, or declared with `amem_declare_files`, are let through for 24 hours. `warn` only adds context; `off` disables it (`new_file_guard` in `~/.amem/policy.toml`).
 - It is packed to `max_tokens` (default **350**; it measured 313 tokens on a real memory of 3,400 facts).

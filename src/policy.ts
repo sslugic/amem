@@ -28,6 +28,8 @@ export type AmemPolicy = {
    * adds them as context, "off" does nothing.
    */
   new_file_guard: "nudge" | "warn" | "off";
+  /** Rescore retrieved memories with the local reranker model (amem rerank enable). */
+  rerank: boolean;
 };
 
 export type PolicySource = {
@@ -62,6 +64,7 @@ export const DEFAULT_POLICY: AmemPolicy = {
   skill_write_approval: false,
   skill_capture: true,
   new_file_guard: "nudge",
+  rerank: false,
 };
 
 let cached: LoadedPolicy | null = null;
@@ -106,6 +109,7 @@ export function parsePolicyToml(raw: string): Partial<AmemPolicy> {
       case "skills_enabled":
       case "skill_write_approval":
       case "skill_capture":
+      case "rerank":
         out[key] = parseBool(valueRaw, key, i + 1);
         break;
       case "ui_bind":
@@ -186,6 +190,7 @@ function mergePolicy(base: AmemPolicy, overlay: Partial<AmemPolicy>): AmemPolicy
     skill_write_approval: overlay.skill_write_approval ?? base.skill_write_approval,
     skill_capture: overlay.skill_capture ?? base.skill_capture,
     new_file_guard: overlay.new_file_guard ?? base.new_file_guard,
+    rerank: overlay.rerank ?? base.rerank,
   };
 }
 
@@ -352,11 +357,16 @@ export function userTelemetryChoice(): boolean | null {
 
 /** Set `telemetry = true|false` in ~/.amem/policy.toml, keeping every other line. */
 export function setUserTelemetry(enabled: boolean): void {
+  setUserPolicyBool("telemetry", enabled);
+}
+
+/** Set a boolean key in ~/.amem/policy.toml, keeping every other line. */
+export function setUserPolicyBool(key: "telemetry" | "rerank", enabled: boolean): void {
   const path = userPolicyPath();
-  const line = `telemetry = ${enabled}`;
+  const line = `${key} = ${enabled}`;
   const raw = existsSync(path) ? readFileSync(path, "utf8") : "";
   const lines = raw.split(/\r?\n/);
-  const at = lines.findIndex((l) => /^\s*telemetry\s*=/.test(l));
+  const at = lines.findIndex((l) => new RegExp(`^\\s*${key}\\s*=`).test(l));
   if (at >= 0) lines[at] = line;
   else {
     while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
