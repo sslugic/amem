@@ -425,6 +425,32 @@ every installed skill with a content hash, so you can diff what agents are being
 
 ---
 
+### Reranking (optional)
+
+amem's retrieval (BM25, an n-gram encoder, ranking signals) is fast and good when a question shares words with the memory. When it doesn't ("how do I run on multiple cards?" for a fact about `trainer=ddp`), an optional reranker helps: a 22M-parameter cross-encoder, [iamem/amem-reranker-minilm](https://huggingface.co/iamem/amem-reranker-minilm), fine-tuned on [iamem/amem-memory-queries](https://huggingface.co/datasets/iamem/amem-memory-queries).
+
+```bash
+amem rerank enable    # one time: installs onnxruntime-node and the 23 MB model into ~/.amem/rerank
+amem rerank status
+amem rerank disable   # add --purge to delete the files
+```
+
+With it on, amem takes its top 20 memories for a prompt, the model rescores them, and:
+
+- `amem_context` returns them in the model's order;
+- the prompt hook injects only memories that score above a relevance threshold, and nothing when none do (it replaces the topic-word gate).
+
+Measured inside amem on the dataset's held-out test split (10 projects, 1,497 questions written to avoid the memory's words, 80 vague prompts):
+
+| | Right memory first | In top 3 | Vague prompts given nothing |
+| --- | --- | --- | --- |
+| Prompt hook | 34.3% → **63.1%** | 47.6% → **72.7%** | 96.2% → **98.8%** |
+| `amem_context` | 32.6% → **64.5%** | 52.1% → **79.3%** | n/a |
+
+On the hand-written benchmark (`npm run bench -- --rerank`), `amem_context` goes from 81% to 91% first and 94% to 100% in the top 3; the prompt hook stays at 88% first.
+
+Scoring 20 memories takes about 0.1 s, including starting the model in a fresh hook process. Everything runs locally; the only network calls are the one-time downloads during `amem rerank enable` (npm for the runtime, huggingface.co for the model, pinned to a revision and checked against SHA-256). If the model is missing, slow or fails, amem quietly falls back to its normal ranking. The setting is `rerank = true` in `~/.amem/policy.toml`; `AMEM_RERANK=0` turns it off for one process.
+
 ## Token savings (estimates)
 
 Every `amem context` logs a usage event. The UI **Stats** tab breaks this down by platform (`cursor`, `claude`, …).

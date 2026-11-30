@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { disableRerank, enableRerank, RERANK_MODEL, RERANK_REVISION, rerankStatus } from "./rerank.js";
 import { installIssues } from "./install-check.js";
 import { applyDedupe, autoFixInstalls, planDedupe } from "./install-dedupe.js";
 import { isLoopback, startTeamServer } from "./team/server.js";
@@ -254,6 +255,7 @@ Usage:
   amem license status|apply|clear|issue|keys
   amem embed status|use hash|use ngram|use external|reindex
   amem telemetry [status|on|off]          # opt-in anonymous usage ping (off by default)
+  amem rerank [status|enable|disable]     # optional local reranker model (downloads ~25 MB + runtime)
 
 Install:
   npx @iamem/amem setup
@@ -2058,6 +2060,21 @@ async function main(): Promise<void> {
         const aliasCount = Object.keys(PLATFORM_ALIASES).length;
         console.log(`Aliases: ${aliasCount} extra spellings resolve to these ids (claude-code → claude, vscode → copilot, …).`);
         console.log("Clients with no installer connect over MCP: amem recipe");
+        break;
+      }
+      case "rerank": {
+        const sub = positional[1] || "status";
+        if (sub === "enable") {
+          await enableRerank();
+          console.log("Reranking on: amem rescores retrieved memories with iamem/amem-reranker-minilm, locally.");
+        } else if (sub === "disable") {
+          disableRerank(Boolean(flags.get("purge")));
+          console.log(flags.get("purge") ? "Reranking off; model and runtime removed." : "Reranking off (files kept; --purge removes them).");
+        } else if (sub !== "status") {
+          throw new Error("Usage: amem rerank [status|enable|disable [--purge]]");
+        }
+        const st = rerankStatus();
+        console.log(`rerank: ${st.active ? "on" : "off"} (${st.reason}) · model ${RERANK_MODEL}@${RERANK_REVISION.slice(0, 7)} · installed: ${st.installed ? "yes" : "no"}`);
         break;
       }
       case "telemetry": {
