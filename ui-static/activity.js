@@ -132,6 +132,7 @@ function lanesFromSummary(summary) {
       in: c.in,
       out: c.out,
       errors: c.errors,
+      rejected: c.rejected ?? 0,
       bytesOut: c.bytesOut,
       latencySum: c.avgLatencyMs * c.calls,
       lastSeen: c.lastSeen,
@@ -145,7 +146,7 @@ function applyEvent(e) {
   let lane = state.lanes.get(key);
   const isNew = !lane;
   if (!lane) {
-    lane = { client: e.client, channel: e.channel, calls: 0, in: 0, out: 0, errors: 0, bytesOut: 0, latencySum: 0, lastSeen: null };
+    lane = { client: e.client, channel: e.channel, calls: 0, in: 0, out: 0, errors: 0, rejected: 0, bytesOut: 0, latencySum: 0, lastSeen: null };
     state.lanes.set(key, lane);
   }
   lane.calls += 1;
@@ -154,7 +155,9 @@ function applyEvent(e) {
     lane.out += 1;
     lane.bytesOut += e.resultBytes;
   }
-  if (!e.ok) lane.errors += 1;
+  const outcome = eventOutcome(e);
+  if (outcome === "error") lane.errors += 1;
+  else if (outcome === "rejected") lane.rejected += 1;
   lane.latencySum += e.latencyMs;
   lane.lastSeen = e.ts;
   state.feed.unshift(e);
@@ -331,7 +334,8 @@ function pulse(e) {
   const len = g.path.getTotalLength();
   const dot = document.createElementNS(SVG, "circle");
   dot.setAttribute("r", compact ? "3.5" : "4.5");
-  dot.setAttribute("class", `pulse ${e.ok ? e.direction : "err"}`);
+  const outcome = eventOutcome(e);
+  dot.setAttribute("class", `pulse ${outcome === "ok" ? e.direction : outcome === "error" ? "err" : "rej"}`);
   svg.appendChild(dot);
   g.path.classList.add("hot");
   g.node.classList.add("flash");
@@ -356,18 +360,22 @@ function pulse(e) {
 }
 
 function renderTotals() {
-  let calls = 0, inn = 0, out = 0, errors = 0;
+  let calls = 0, inn = 0, out = 0, errors = 0, rejected = 0;
   for (const l of state.lanes.values()) {
     calls += l.calls;
     inn += l.in;
     out += l.out;
     errors += l.errors;
+    rejected += l.rejected ?? 0;
   }
   $("totals").innerHTML = `
     <div class="stat"><b>${fmtNum(calls)}</b><span>calls</span></div>
     <div class="stat in"><b>${fmtNum(inn)}</b><span>into amem</span></div>
     <div class="stat out"><b>${fmtNum(out)}</b><span>context out</span></div>
-    <div class="stat err"><b>${fmtNum(errors)}</b><span>errors</span></div>`;
+    <div class="stat err" title="amem itself failed: an exception or a server error">
+      <b>${fmtNum(errors)}</b><span>errors</span>
+      ${rejected ? `<em class="rej-note" title="Calls amem declined on purpose: unknown workspace, empty or secret-like text, a missing argument">${fmtNum(rejected)} declined</em>` : ""}
+    </div>`;
 }
 
 function renderSavings() {
@@ -408,7 +416,7 @@ function renderClients() {
         <td>${fmtNum(l.calls)}</td>
         <td class="in">${fmtNum(l.in)}</td>
         <td class="out">${fmtNum(l.out)}</td>
-        <td class="${l.errors ? "err" : ""}">${fmtNum(l.errors)}</td>
+        <td class="${l.errors ? "err" : ""}" title="${fmtNum(l.rejected ?? 0)} declined on purpose (not counted as errors)">${fmtNum(l.errors)}${l.rejected ? `<span class="rej-cell">+${fmtNum(l.rejected)}</span>` : ""}</td>
         <td>${fmtBytes(l.bytesOut)}</td>
         <td>${l.calls ? Math.round(l.latencySum / l.calls) : 0} ms</td>
         <td title="${esc(l.lastSeen ?? "")}">${fmtAgo(l.lastSeen)}</td>
@@ -418,9 +426,16 @@ function renderClients() {
     : `<tr><td colspan="8" class="muted">No clients yet.</td></tr>`;
 }
 
+/** Older servers send only `ok`; treat their failures as errors. */
+function eventOutcome(e) {
+  return e.outcome ?? (e.ok ? "ok" : "error");
+}
+
 function feedRow(e, isNew) {
-  const dir = e.ok ? e.direction : "err";
-  const arrow = !e.ok ? "✕ error" : e.direction === "in" ? "→ in" : "← out";
+  const outcome = eventOutcome(e);
+  const dir = outcome === "ok" ? e.direction : outcome === "error" ? "err" : "rej";
+  const arrow =
+    outcome === "error" ? "✕ error" : outcome === "rejected" ? "⊘ declined" : e.direction === "in" ? "→ in" : "← out";
   return `<li class="${isNew ? "new" : ""}">
     <span class="t">${esc(fmtTime(e.ts))}</span>
     <span class="c">${esc(laneLabel(e.client, e.channel))}</span>

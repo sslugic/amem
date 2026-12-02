@@ -89,6 +89,7 @@ select, .act-btn {
 .flow .pulse.in { fill: var(--in); }
 .flow .pulse.out { fill: var(--out); }
 .flow .pulse.err { fill: var(--err); }
+.flow .pulse.rej { fill: var(--amem); }
 .flow .count { fill: var(--muted); font-size: 11px; font-family: "IBM Plex Mono", ui-monospace, monospace; }
 
 .totals { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
@@ -128,6 +129,10 @@ table.clients { width: 100%; border-collapse: collapse; font-size: 13px; font-va
 .feed .d.in { color: var(--in); }
 .feed .d.out { color: var(--out); }
 .feed .d.err { color: var(--err); }
+.feed .d.rej { color: var(--amem); }
+.rej-note { display: block; font-style: normal; font-size: 11px; color: var(--amem); margin-top: 1px; }
+.rej-cell { color: var(--amem); font-size: 11px; margin-left: 4px; }
+.dot.rej { background: var(--amem); }
 .feed .m { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
 
 /* Compact side panel: /activity/mini or ?compact=1 */

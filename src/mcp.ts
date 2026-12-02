@@ -368,6 +368,28 @@ const TOOLS = [
   },
 ];
 
+/**
+ * Marks a result as amem's own failure (an exception or a 5xx) for the activity log.
+ * Non-enumerable symbol: never serialised to the client. Other error results are the
+ * tool declining bad or missing input, logged as "rejected".
+ */
+const FAILED = Symbol("amem.failed");
+
+function markFailed<T extends object>(res: T): T {
+  Object.defineProperty(res, FAILED, { value: true, enumerable: false });
+  return res;
+}
+
+function apiError(result: { status: number; body: unknown }) {
+  const res = textResult(JSON.stringify(result.body), true);
+  return result.status >= 500 ? markFailed(res) : res;
+}
+
+function outcomeOf(result: unknown): "ok" | "rejected" | "error" {
+  if (!(result as { isError?: boolean })?.isError) return "ok";
+  return (result as Record<symbol, unknown>)[FAILED] ? "error" : "rejected";
+}
+
 function textResult(text: string, isError = false) {
   return {
     content: [{ type: "text", text }],
@@ -406,6 +428,7 @@ function jsonResult(value: unknown, isError = false) {
 }
 
 function apiResult(result: { status: number; body: unknown }) {
+  if (result.status >= 500) return markFailed(jsonResult(result.body, true));
   if (result.status >= 400) return jsonResult(result.body, true);
   return jsonResult(result.body);
 }
@@ -489,12 +512,37 @@ function compactStats(body: unknown) {
   };
 }
 
+/**
+ * A required argument is missing. An empty call usually means the client defers tool
+ * schemas and the agent called before loading this one, so say how to recover.
+ */
+function missingArg(
+  tool: string,
+  args: Record<string, unknown>,
+  field: string,
+  example: Record<string, string>,
+  alternative?: string,
+) {
+  const sample = JSON.stringify(example);
+  if (Object.keys(args).length === 0) {
+    const need = alternative ? `${field}, ${alternative}, is needed` : `${field} is required`;
+    return textResult(
+      `${tool} was called with no arguments (${need}). If your client loads tool schemas on demand, ` +
+        `load ${tool}'s input schema first, then call again with ${sample}` +
+        (alternative ? ` (${alternative})` : "") +
+        ".",
+      true,
+    );
+  }
+  return textResult(`${field} is required${alternative ? `, ${alternative}` : ""}: ${sample}`, true);
+}
+
 /** A tool that throws (a locked database, a bad argument) reports the error; it never ends the server. */
 function callTool(name: string, args: Record<string, unknown>, fallbackWorkspace?: string) {
   try {
     return runTool(name, args, fallbackWorkspace);
   } catch (err) {
-    return textResult(err instanceof Error ? err.message : String(err), true);
+    return markFailed(textResult(err instanceof Error ? err.message : String(err), true));
   }
 }
 
@@ -502,7 +550,7 @@ function runTool(name: string, args: Record<string, unknown>, fallbackWorkspace?
   const workspace = defaultWorkspace(args.workspace, fallbackWorkspace);
   if (name === "amem_context") {
     const query = typeof args.query === "string" ? args.query : "";
-    if (!query.trim()) return textResult("query is required", true);
+    if (!query.trim()) return missingArg(name, args, "query", { query: "<what you need to know>" });
     const result = api(
       "POST",
       "/api/context",
@@ -515,9 +563,7 @@ function runTool(name: string, args: Record<string, unknown>, fallbackWorkspace?
       },
       { workspace },
     );
-    if (result.status >= 400) {
-      return textResult(JSON.stringify(result.body), true);
-    }
+    if (result.status >= 400) return apiError(result);
     const body = result.body as { markdown?: string };
     return textResult(body.markdown || JSON.stringify(result.body));
   }
@@ -537,7 +583,7 @@ function runTool(name: string, args: Record<string, unknown>, fallbackWorkspace?
   }
   if (name === "amem_search") {
     const query = typeof args.query === "string" ? args.query : "";
-    if (!query.trim()) return textResult("query is required", true);
+    if (!query.trim()) return missingArg(name, args, "query", { query: "<what you need to know>" });
     const result = api(
       "POST",
       "/api/search",
@@ -564,7 +610,7 @@ function runTool(name: string, args: Record<string, unknown>, fallbackWorkspace?
   }
   if (name === "amem_evidence") {
     const question = typeof args.question === "string" ? args.question : "";
-    if (!question.trim()) return textResult("question is required", true);
+    if (!question.trim()) return missingArg(name, args, "question", { question: "<the question>" });
     const result = api(
       "POST",
       "/api/evidence",
@@ -580,7 +626,7 @@ function runTool(name: string, args: Record<string, unknown>, fallbackWorkspace?
       (k) => typeof args[k] === "string" && (args[k] as string).trim(),
     );
     if (!text.trim() && !failure) {
-      return textResult("Nothing to store: pass text, or approach and symptom for a failure record.", true);
+      return missingArg(name, args, "text", { text: "<a durable fact, with the file it is about>" }, "or approach and symptom for a failure record");
     }
     const result = api(
       "POST",
@@ -601,7 +647,7 @@ function runTool(name: string, args: Record<string, unknown>, fallbackWorkspace?
       },
       { workspace },
     );
-    if (result.status >= 400) return textResult(JSON.stringify(result.body), true);
+    if (result.status >= 400) return apiError(result);
     return textResult(JSON.stringify(result.body));
   }
   if (name === "amem_declare_files") {
@@ -611,7 +657,7 @@ function runTool(name: string, args: Record<string, unknown>, fallbackWorkspace?
   }
   if (name === "amem_supersede") {
     const result = api("POST", "/api/supersede", { ids: args.ids, by: args.by, workspace }, { workspace });
-    if (result.status >= 400) return textResult(JSON.stringify(result.body), true);
+    if (result.status >= 400) return apiError(result);
     return textResult(JSON.stringify(result.body));
   }
   if (name === "amem_repos") {
@@ -668,7 +714,7 @@ function runTool(name: string, args: Record<string, unknown>, fallbackWorkspace?
   }
   if (name === "amem_skill_view") {
     const skillName = typeof args.name === "string" ? args.name.trim() : "";
-    if (!skillName) return textResult("name is required", true);
+    if (!skillName) return missingArg(name, args, "name", { name: "<skill-name>" });
     const query: Record<string, string> = { name: skillName };
     if (typeof args.file === "string" && args.file.trim()) query.file = args.file.trim();
     if (typeof args.sessionId === "string" && args.sessionId.trim()) {
@@ -682,7 +728,7 @@ function runTool(name: string, args: Record<string, unknown>, fallbackWorkspace?
   }
   if (name === "amem_skill_save") {
     const skillName = typeof args.name === "string" ? args.name.trim() : "";
-    if (!skillName) return textResult("name is required", true);
+    if (!skillName) return missingArg(name, args, "name", { name: "<skill-name>" });
     const result = api(
       "POST",
       "/api/skills",
@@ -708,7 +754,7 @@ function runTool(name: string, args: Record<string, unknown>, fallbackWorkspace?
   }
   if (name === "amem_task_add") {
     const title = typeof args.title === "string" ? args.title : "";
-    if (!title.trim()) return textResult("title is required", true);
+    if (!title.trim()) return missingArg(name, args, "title", { title: "<task title>" });
     const result = api(
       "POST",
       "/api/tasks",
@@ -721,12 +767,12 @@ function runTool(name: string, args: Record<string, unknown>, fallbackWorkspace?
       },
       { workspace },
     );
-    if (result.status >= 400) return textResult(JSON.stringify(result.body), true);
+    if (result.status >= 400) return apiError(result);
     return textResult(JSON.stringify(result.body));
   }
   if (name === "amem_task_update") {
     const id = typeof args.id === "string" ? args.id : "";
-    if (!id.trim()) return textResult("id is required", true);
+    if (!id.trim()) return missingArg(name, args, "id", { id: "<task id from amem_task_list>" });
     const result = api(
       "PATCH",
       "/api/tasks",
@@ -739,14 +785,14 @@ function runTool(name: string, args: Record<string, unknown>, fallbackWorkspace?
       },
       { workspace },
     );
-    if (result.status >= 400) return textResult(JSON.stringify(result.body), true);
+    if (result.status >= 400) return apiError(result);
     return textResult(JSON.stringify(result.body));
   }
   if (name === "amem_task_complete") {
     const id = typeof args.id === "string" ? args.id : "";
-    if (!id.trim()) return textResult("id is required", true);
+    if (!id.trim()) return missingArg(name, args, "id", { id: "<task id from amem_task_list>" });
     const result = api("POST", "/api/tasks/complete", { id }, { workspace });
-    if (result.status >= 400) return textResult(JSON.stringify(result.body), true);
+    if (result.status >= 400) return apiError(result);
     return textResult(JSON.stringify(result.body));
   }
   if (name === "amem_usage_report") {
@@ -770,7 +816,7 @@ function runTool(name: string, args: Record<string, unknown>, fallbackWorkspace?
       },
       { workspace },
     );
-    if (result.status >= 400) return textResult(JSON.stringify(result.body), true);
+    if (result.status >= 400) return apiError(result);
     return jsonResult(result.body);
   }
   return textResult(`Unknown tool: ${name}`, true);
@@ -874,7 +920,7 @@ export function dispatchMcp(
       channel: "mcp",
       action: TOOL_NAMES.has(name) ? name : "unknown_tool",
       direction: mcpDirection(name),
-      ok: !(result as { isError?: boolean }).isError,
+      outcome: outcomeOf(result),
       resultBytes: resultBytes(result),
       latencyMs: Date.now() - started,
     });
