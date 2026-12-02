@@ -15,6 +15,14 @@ import { savingsBasis } from "./estimate.js";
 export type ActivityChannel = "mcp" | "hook" | "cli";
 /** in = the client hands amem data; out = amem feeds context back to the client. */
 export type ActivityDirection = "in" | "out";
+/**
+ * ok = answered; rejected = amem declined the input on purpose (unknown workspace, empty
+ * or secret-like text, a missing argument); error = amem itself failed (exception, 5xx).
+ * Stored in the `ok` column as 1 / 2 / 0, so rows written before this split read as
+ * ok or error.
+ */
+export type ActivityOutcome = "ok" | "rejected" | "error";
+const OUTCOME_CODE: Record<ActivityOutcome, number> = { ok: 1, rejected: 2, error: 0 };
 
 export type ActivityEvent = {
   id: number;
@@ -24,6 +32,7 @@ export type ActivityEvent = {
   action: string;
   direction: ActivityDirection;
   ok: boolean;
+  outcome: ActivityOutcome;
   resultBytes: number;
   latencyMs: number;
 };
@@ -138,7 +147,9 @@ export function recordActivity(input: {
   channel: ActivityChannel;
   action: string;
   direction: ActivityDirection;
+  /** Prefer `outcome`; `ok: false` alone is logged as an error. */
   ok?: boolean;
+  outcome?: ActivityOutcome;
   resultBytes?: number;
   latencyMs?: number;
 }): void {
@@ -154,7 +165,7 @@ export function recordActivity(input: {
       input.channel,
       safeAction(input.action),
       input.direction === "in" ? "in" : "out",
-      input.ok === false ? 0 : 1,
+      OUTCOME_CODE[input.outcome ?? (input.ok === false ? "error" : "ok")],
       Math.max(0, Math.round(input.resultBytes ?? 0)),
       Math.max(0, Math.round(input.latencyMs ?? 0)),
     );
@@ -193,6 +204,7 @@ function toEvent(r: ActivityRow): ActivityEvent {
     action: r.action,
     direction: r.direction === "in" ? "in" : "out",
     ok: r.ok === 1,
+    outcome: r.ok === 1 ? "ok" : r.ok === 2 ? "rejected" : "error",
     resultBytes: r.result_bytes,
     latencyMs: r.latency_ms,
   };
@@ -233,6 +245,8 @@ export type ClientStats = {
   in: number;
   out: number;
   errors: number;
+  /** Calls amem declined on purpose; not failures. */
+  rejected: number;
   bytesOut: number;
   avgLatencyMs: number;
   lastSeen: string | null;
@@ -301,6 +315,7 @@ export function activitySummary(opts: { hours?: number } = {}) {
               SUM(CASE WHEN direction = 'in' THEN 1 ELSE 0 END) AS n_in,
               SUM(CASE WHEN direction = 'out' THEN 1 ELSE 0 END) AS n_out,
               SUM(CASE WHEN ok = 0 THEN 1 ELSE 0 END) AS errors,
+              SUM(CASE WHEN ok = 2 THEN 1 ELSE 0 END) AS rejected,
               SUM(CASE WHEN direction = 'out' THEN result_bytes ELSE 0 END) AS bytes_out,
               AVG(latency_ms) AS avg_latency,
               MAX(ts) AS last_seen
@@ -313,6 +328,7 @@ export function activitySummary(opts: { hours?: number } = {}) {
     n_in: number;
     n_out: number;
     errors: number;
+    rejected: number;
     bytes_out: number;
     avg_latency: number | null;
     last_seen: string | null;
@@ -324,6 +340,7 @@ export function activitySummary(opts: { hours?: number } = {}) {
     in: r.n_in,
     out: r.n_out,
     errors: r.errors,
+    rejected: r.rejected ?? 0,
     bytesOut: r.bytes_out ?? 0,
     avgLatencyMs: Math.round(r.avg_latency ?? 0),
     lastSeen: r.last_seen,
@@ -335,9 +352,10 @@ export function activitySummary(opts: { hours?: number } = {}) {
       in: t.in + c.in,
       out: t.out + c.out,
       errors: t.errors + c.errors,
+      rejected: t.rejected + c.rejected,
       bytesOut: t.bytesOut + c.bytesOut,
     }),
-    { calls: 0, in: 0, out: 0, errors: 0, bytesOut: 0 },
+    { calls: 0, in: 0, out: 0, errors: 0, rejected: 0, bytesOut: 0 },
   );
   const days = hours / 24;
   const usage = listUsageEvents({ days }).filter((e) => e.created_at >= since);

@@ -52,6 +52,7 @@ describe("activity log", () => {
         ],
       );
       assert.equal(events[2].ok, false);
+      assert.equal(events[2].outcome, "rejected", "an unknown tool is a refusal, not amem failing");
       assert.ok(events[1].resultBytes > 0, "context packet size is recorded");
       assert.ok(events.every((e) => Number.isInteger(e.latencyMs) && e.latencyMs >= 0));
 
@@ -261,5 +262,39 @@ describe("activity log", () => {
     assert.match(js, /compact/);
     const html = readFileSync(join(root, "ui-static", "activity.html"), "utf8");
     assert.match(html, /metadata only/);
+  });
+
+  it("logs refusals as rejected and amem failures as errors", async () => {
+    await withAmemHome(async () => {
+      const { dispatchMcp } = await import("../dist/mcp.js");
+      const { listActivity, activitySummary, recordActivity } = await import("../dist/activity-log.js");
+      // Empty call: the agent skipped the schema. A refusal, with a message that says how to recover.
+      const empty = dispatchMcp({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "amem_remember", arguments: {} } }).result;
+      assert.equal(empty.isError, true);
+      assert.match(empty.content[0].text, /called with no arguments/);
+      assert.match(empty.content[0].text, /load amem_remember's input schema first/);
+      assert.match(empty.content[0].text, /"text"/);
+      // Unknown named workspace: a refusal.
+      dispatchMcp({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "amem_context", arguments: { query: "x", workspace: "no-such-ws" } } });
+      // A real failure.
+      recordActivity({ client: "cli", channel: "cli", action: "status", direction: "out", outcome: "error" });
+
+      const [failure, unknownWs, emptyCall] = listActivity({ limit: 5 });
+      assert.equal(emptyCall.outcome, "rejected");
+      assert.equal(unknownWs.outcome, "rejected");
+      assert.equal(failure.outcome, "error");
+      const s = activitySummary({ hours: 1 });
+      assert.equal(s.totals.errors, 1);
+      assert.equal(s.totals.rejected, 2);
+      assert.ok(!JSON.stringify(empty).includes("amem.failed"), "the internal marker never reaches the client");
+    });
+  });
+
+  it("names the missing argument when other arguments were sent", async () => {
+    await withAmemHome(async () => {
+      const { dispatchMcp } = await import("../dist/mcp.js");
+      const res = dispatchMcp({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "amem_task_add", arguments: { body: "x" } } }).result;
+      assert.match(res.content[0].text, /^title is required/);
+    });
   });
 });

@@ -363,6 +363,17 @@ async function askTelemetryOnce(): Promise<void> {
   }
 }
 
+/**
+ * CLI commands throw for usage and validation problems (unknown workspace, bad flags),
+ * which are refusals, not failures. Only a broken store counts as an error.
+ */
+function isStoreFailure(err: unknown): boolean {
+  const e = err as { name?: string; code?: unknown; message?: string } | null;
+  if (!e) return false;
+  if (e.name === "SqliteError" || (typeof e.code === "string" && e.code.startsWith("SQLITE"))) return true;
+  return /database is (encrypted|locked)|disk I\/O|EACCES|ENOSPC/i.test(e.message ?? "");
+}
+
 async function main(): Promise<void> {
   const { positional, flags } = parseArgs(process.argv);
   const cmd = positional[0];
@@ -383,7 +394,7 @@ async function main(): Promise<void> {
   const activity = cliAction(positional);
   const started = Date.now();
   let outBytes = 0;
-  let failed = false;
+  let failed: "rejected" | "error" | null = null;
   if (activity) {
     // Count what the command printed, not what it said: the log keeps sizes only.
     const write = process.stdout.write.bind(process.stdout);
@@ -904,7 +915,9 @@ async function main(): Promise<void> {
               '   or: amem remember --approach "<what was tried>" --symptom "<what happened>" [--cause "<why>"] [--retry-when "<condition>"]',
           );
         }
-        const repo = resolveBinding(flags);
+        // A named workspace must exist; otherwise the API binds this repo or falls back to Personal.
+        const named = flagString(flags, "workspace") || process.env.AMEM_WORKSPACE;
+        const repo = named ? resolveBinding(flags) : getRepoByCwd(process.cwd());
         const anchor = flagString(flags, "anchor");
         const result = handleApi({
           method: "POST",
@@ -912,7 +925,8 @@ async function main(): Promise<void> {
           searchParams: new URLSearchParams(),
           body: {
             text,
-            repoId: repo.id,
+            repoId: repo?.id,
+            platform: "cli",
             kind: flagString(flags, "kind") ?? "session",
             anchors: anchor ? [anchor] : undefined,
             supersedes: flagString(flags, "supersedes"),
@@ -930,13 +944,15 @@ async function main(): Promise<void> {
           throw new Error((result.body as { error?: string }).error || "remember failed");
         }
         const remembered = result.body as {
+          savedTo?: { note?: string };
           claimId?: string;
           workspace?: string;
           superseded?: string[];
           expiresAt?: string;
           possiblySupersedes?: Array<{ id: string; updatedAt: string; text: string; similarity: number }>;
         };
-        console.log(`Remembered ${remembered.claimId} in ${remembered.workspace || repo.repo_name}`);
+        console.log(`Remembered ${remembered.claimId} in ${remembered.workspace || repo?.repo_name || "personal"}`);
+        if (remembered.savedTo?.note) console.log(`  ${remembered.savedTo.note}`);
         if (remembered.expiresAt) console.log(`Expires: ${remembered.expiresAt}`);
         if (remembered.superseded?.length) console.log(`Superseded: ${remembered.superseded.join(", ")}`);
         for (const c of remembered.possiblySupersedes ?? []) {
@@ -2097,7 +2113,7 @@ async function main(): Promise<void> {
         usage();
     }
   } catch (err) {
-    failed = true;
+    failed = isStoreFailure(err) ? "error" : "rejected";
     throw err;
   } finally {
     if (activity) {
@@ -2106,7 +2122,7 @@ async function main(): Promise<void> {
         channel: "cli",
         action: activity.action,
         direction: activity.direction,
-        ok: !failed && !process.exitCode,
+        outcome: failed || (process.exitCode ? "rejected" : "ok"),
         resultBytes: outBytes,
         latencyMs: Date.now() - started,
       });

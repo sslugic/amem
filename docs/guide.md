@@ -310,6 +310,8 @@ amem propose diff /tmp/memory.json
 amem propose apply /tmp/memory.json
 ```
 
+**Saving from a folder amem doesn't know.** If an agent or `amem remember` saves without naming a workspace, from a folder that isn't bound: a git repository is bound on the spot and the memory saved there; any other folder (a scratch directory, the home directory) saves to Personal. The response's `savedTo` says which, so the agent can save it again with `workspace=<name>` and supersede the Personal copy if it belongs to a project. A workspace name that doesn't exist is still refused rather than guessed.
+
 ### 4. Optional agent one-shot install
 
 From inside the product repo, paste [docs/agent-install-prompt.md](agent-install-prompt.md) into Cursor or Claude Code and let it run setup for you.
@@ -481,8 +483,8 @@ amem usage report --event-id usage_… --saved 12000
 
 The **Activity** page (sidebar → Activity, or `http://127.0.0.1:7843/activity`) is a live picture of every client talking to amem:
 
-- **Flow:** one lane per client and channel (Claude Code over MCP, Claude Code hooks, Cursor, Codex, Claude Desktop, the CLI …) with a pulse for every call. Blue pulses carry data **into** amem (remember, supersede, skill saves, task updates, usage reports, hook captures); green pulses are context amem feeds **out** (context packets, hook injections, skill and task reads). Red is an error.
-- **Clients:** calls, in, out, errors, bytes of context sent back, average latency and last seen, for the last hour, 24 hours or 7 days.
+- **Flow:** one lane per client and channel (Claude Code over MCP, Claude Code hooks, Cursor, Codex, Claude Desktop, the CLI …) with a pulse for every call. Blue pulses carry data **into** amem (remember, supersede, skill saves, task updates, usage reports, hook captures); green pulses are context amem feeds **out** (context packets, hook injections, skill and task reads). Red is an error: amem itself failed (an exception or a server error). Amber is a call amem **declined** on purpose: an unknown workspace name, empty or secret-like text, or a missing argument. Declined calls are counted apart from errors.
+- **Clients:** calls, in, out, errors (with declined calls as a separate `+N`), bytes of context sent back, average latency and last seen, for the last hour, 24 hours or 7 days.
 - **Recent:** a live feed of calls.
 - **How much it helped:** tokens saved and file reads avoided, **measured** from packets where the agent reported which files it still opened (`amem_usage_report`, or the session-end transcript check), shown apart from the **estimate** for every packet (see [Token savings](#token-savings-estimates)). There is no speed or "% faster" figure: amem does not time your agent.
 

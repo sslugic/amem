@@ -104,7 +104,7 @@ import { AGENT_INSTALL_IDS, agentInstallHealth, installAgent } from "../install/
 import { detectClients } from "../detect-clients.js";
 import { applyInstructions, instructionTargets } from "../instructions.js";
 import { seedRepoIfEmpty } from "../repo-seed.js";
-import { unbindableRootReason } from "../repo-identity.js";
+import { findGitRoot, unbindableRootReason } from "../repo-identity.js";
 import { decorateDraft, decorateDrafts } from "../draft-quality.js";
 
 /**
@@ -297,6 +297,46 @@ function resolveScope(req: ApiRequest): ResolvedScope {
     return { ok: false, response: err(400, `Path not found: ${cwd}`) };
   }
   return { ok: true, identity: detectRepoIdentity(cwd), repo: getRepoByCwd(cwd) };
+}
+
+/**
+ * Where a memory goes when the caller named no workspace and its folder is not bound.
+ * A git repository is bound on the spot, as the hooks do. Any other folder (a scratch
+ * directory, Desktop, the home directory) saves to Personal, and the response says so,
+ * so the agent can re-file it with workspace=<name> if it belongs to a project.
+ */
+export function rememberFallback(
+  rootPath: string,
+  cwd: string,
+  platform: string,
+): {
+  repo: RepoRow;
+  savedTo: { workspace: string; reason: "bound-git-repo" | "personal-fallback"; note: string };
+} {
+  const folder = resolve(cwd);
+  if (existsSync(folder) && findGitRoot(folder) && !unbindableRootReason(rootPath)) {
+    const repo = upsertRepo(detectRepoIdentity(folder), platform);
+    return {
+      repo,
+      savedTo: {
+        workspace: repo.repo_name,
+        reason: "bound-git-repo",
+        note: `Bound ${repo.root_path} as a new amem project and saved there.`,
+      },
+    };
+  }
+  const repo = ensurePersonalWorkspace(platform);
+  return {
+    repo,
+    savedTo: {
+      workspace: PERSONAL_SLUG,
+      reason: "personal-fallback",
+      note:
+        `${folder} is not a project amem knows, so this was saved to Personal. ` +
+        "If it belongs to a project, save it again with workspace=<name> (amem_repos lists them) " +
+        "and supersede this id.",
+    },
+  };
 }
 
 function identityForRepo(repo: RepoRow): RepoIdentity {
@@ -1545,8 +1585,15 @@ export function handleApi(req: ApiRequest): ApiResponse {
   }
 
   if (method === "POST" && pathname === "/api/remember") {
-    if (!repo) return err(400, "Unknown workspace. Pass workspace= or run amem init.");
-    return runRemember(repo, body);
+    if (repo) return runRemember(repo, body);
+    // No workspace named and the folder is not bound: file the memory somewhere sensible
+    // and say where, rather than losing it. resolveScope already rejected unknown names.
+    const target = rememberFallback(identity.rootPath, req.cwd, bodyField(body, "platform") ?? "api");
+    const result = runRemember(target.repo, body);
+    if (result.status < 400 && result.body && typeof result.body === "object") {
+      result.body = { ...(result.body as Record<string, unknown>), savedTo: target.savedTo };
+    }
+    return result;
   }
 
   if (method === "POST" && pathname === "/api/claims/restore") {
