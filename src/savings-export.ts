@@ -90,7 +90,7 @@ export function formatSavingsMarkdown(report: SavingsExportJson): string {
     `| Est. USD saved | $${(t.estimatedUsdSaved ?? estimateUsdSaved(t.estimatedTokensSaved ?? 0)).toFixed(2)} |`,
     `| Est. time saved (ms) | ${t.estimatedMsSaved ?? 0} |`,
     `| Avg local lookup (ms) | ${t.avgLocalMs ?? "—"} |`,
-    `| Anchors avoided | ${t.anchorsAvoided ?? 0} |`,
+    `| File reads avoided | ${t.anchorsAvoided ?? 0} |`,
     ``,
     `## Monthly projection`,
     ``,

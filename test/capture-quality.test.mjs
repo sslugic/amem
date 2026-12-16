@@ -86,7 +86,6 @@ describe("savings basis", () => {
     const cold = savingsBasis({ attestedEvents: 0, totalEvents: 100 });
     assert.equal(cold.savingsBasis, "modelled");
     assert.equal(cold.calibrated, false);
-    assert.equal(cold.assumedTokensPerFile, 4000);
 
     // Below the minimum sample, attestations are progress but not calibration.
     const early = savingsBasis({ attestedEvents: 5, totalEvents: 100 });

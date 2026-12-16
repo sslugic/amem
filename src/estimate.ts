@@ -8,13 +8,6 @@ export function estimateTokensFromText(text: string): number {
   return Math.max(1, Math.ceil(text.length / 4));
 }
 
-/**
- * Fallback cost of one file the agent did not have to open, used ONLY when the
- * file cannot be measured (missing, outside the repo, unreadable). Prefer
- * measureAnchorTokens(), which reads the real size off disk. This constant is a
- * guess and a total built from it is an upper bound, not a measurement.
- */
-export const ASSUMED_TOKENS_PER_FILE = 4000;
 export const ASSUMED_TOKENS_PER_CLAIM = 200;
 
 /**
@@ -25,12 +18,12 @@ export const ASSUMED_TOKENS_PER_CLAIM = 200;
 export const MAX_TOKENS_PER_FILE = 25_000;
 
 export type AnchorMeasurement = {
-  /** Real token cost of the anchors, measured where possible. */
+  /** Real token cost of the anchors that are files on disk. */
   anchorTokens: number;
   /** Anchors whose size was read off disk. */
   measuredFiles: number;
-  /** Anchors that fell back to ASSUMED_TOKENS_PER_FILE. */
-  assumedFiles: number;
+  /** Anchors that are not a readable file here (tags, tickets, folders, deleted files). Worth 0. */
+  uncountedAnchors: number;
 };
 
 /**
@@ -38,45 +31,59 @@ export type AnchorMeasurement = {
  * This is the half of the savings figure that can be made real without asking
  * anyone: file sizes are on disk right now. The other half — whether the agent
  * would have opened them at all — needs attestation.
+ *
+ * Anchors are free text: many are tags ("worklog", "release") or ticket keys, not paths.
+ * Those earn nothing, because there is no file read to avoid. Crediting each one as a
+ * typical file once made up about 95% of the file credit on a real machine.
+ *
+ * `sizes` lets a caller that measures thousands of events stat each path once.
  */
-export function measureAnchorTokens(anchors: string[], rootPath?: string | null): AnchorMeasurement {
+export function measureAnchorTokens(
+  anchors: string[],
+  rootPath?: string | null,
+  sizes?: Map<string, number | null>,
+): AnchorMeasurement {
   let anchorTokens = 0;
   let measuredFiles = 0;
-  let assumedFiles = 0;
+  let uncountedAnchors = 0;
   const seen = new Set<string>();
   for (const raw of anchors) {
     const anchor = String(raw || "").trim();
     if (!anchor || seen.has(anchor)) continue;
     seen.add(anchor);
     const full = isAbsolute(anchor) ? anchor : rootPath ? resolve(rootPath, anchor) : null;
-    let tokens: number | null = null;
-    if (full) {
-      try {
-        const st = statSync(full);
-        // A directory anchor is not a file the agent would have read whole.
-        if (st.isFile()) tokens = Math.ceil(st.size / 4);
-      } catch {
-        tokens = null;
-      }
+    let tokens = full ? sizes?.get(full) : null;
+    if (full && tokens === undefined) {
+      tokens = fileTokens(full);
+      sizes?.set(full, tokens);
     }
     if (tokens == null) {
-      assumedFiles += 1;
-      anchorTokens += ASSUMED_TOKENS_PER_FILE;
+      uncountedAnchors += 1;
     } else {
       measuredFiles += 1;
       anchorTokens += Math.min(tokens, MAX_TOKENS_PER_FILE);
     }
   }
-  return { anchorTokens, measuredFiles, assumedFiles };
+  return { anchorTokens, measuredFiles, uncountedAnchors };
+}
+
+/** Size of one file in tokens, or null when the path is not a readable file. */
+function fileTokens(full: string): number | null {
+  try {
+    const st = statSync(full);
+    // A directory anchor is not a file the agent would have read whole.
+    return st.isFile() ? Math.ceil(st.size / 4) : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
  * Proxy for exploration avoided, net of what the packet itself cost:
  * anchor_tokens + claims_returned * 200 - packet_tokens
  *
- * `anchorTokens` should come from measureAnchorTokens() so the file half of the
- * figure is measured rather than assumed; passing only `anchorsCount` falls
- * back to the modelled constant and keeps the number an upper bound.
+ * `anchorTokens` comes from measureAnchorTokens(), so the file half of the figure is
+ * measured rather than assumed.
  *
  * Deliberately NOT clamped at zero. A packet that returns little and still
  * costs input tokens is a net loss, and the metric has to be able to say so —
@@ -84,15 +91,11 @@ export function measureAnchorTokens(anchors: string[], rootPath?: string | null)
  * ever cost anything, which is not a property you want in your own numbers.
  */
 export function estimateTokensSaved(input: {
-  anchorsCount: number;
+  anchorTokens: number;
   claimsCount: number;
   packetTokens: number;
-  /** Measured token cost of the anchors. Preferred over anchorsCount. */
-  anchorTokens?: number;
 }): number {
-  const anchorTokens =
-    input.anchorTokens != null ? input.anchorTokens : input.anchorsCount * ASSUMED_TOKENS_PER_FILE;
-  return anchorTokens + input.claimsCount * ASSUMED_TOKENS_PER_CLAIM - input.packetTokens;
+  return input.anchorTokens + input.claimsCount * ASSUMED_TOKENS_PER_CLAIM - input.packetTokens;
 }
 
 /**
@@ -145,7 +148,8 @@ export function calibrationRatio(input: {
   attestedEvents: number;
 }): number | null {
   if (input.attestedEvents < MIN_CALIBRATION_EVENTS) return null;
-  if (!Number.isFinite(input.attestedEstimatedTokens) || input.attestedEstimatedTokens === 0) {
+  // A prediction at or below zero gives a ratio with no meaning (its sign flips).
+  if (!Number.isFinite(input.attestedEstimatedTokens) || input.attestedEstimatedTokens <= 0) {
     return null;
   }
   return input.attestedReportedTokens / input.attestedEstimatedTokens;
@@ -171,7 +175,6 @@ export function savingsBasis(input: {
   attestedEvents: number;
   attestedShare: number;
   calibrationRatio: number | null;
-  assumedTokensPerFile: number;
   assumedTokensPerClaim: number;
 } {
   const attestedEvents = Math.max(0, Number(input.attestedEvents) || 0);
@@ -190,7 +193,6 @@ export function savingsBasis(input: {
     attestedEvents,
     attestedShare,
     calibrationRatio: input.calibrationRatio ?? null,
-    assumedTokensPerFile: ASSUMED_TOKENS_PER_FILE,
     assumedTokensPerClaim: ASSUMED_TOKENS_PER_CLAIM,
   };
 }
@@ -199,6 +201,7 @@ export function savingsBasis(input: {
 export const MS_PER_FILE_ROUNDTRIP = 1200;
 export const MS_PER_CLAIM = 80;
 
+/** `anchorsCount` is real files only; a tag has no round-trip to avoid. */
 export function estimateMsSaved(input: { anchorsCount: number; claimsCount: number }): number {
   return Math.max(0, input.anchorsCount * MS_PER_FILE_ROUNDTRIP + input.claimsCount * MS_PER_CLAIM);
 }
@@ -225,11 +228,12 @@ export function metricsFromPacket(
   rootPath?: string | null,
 ): {
   claimIds: string[];
+  /** Every anchor the packet returned, tags included. */
   anchors: string[];
+  /** Anchors that are real files: the reads the packet could have spared. */
   anchorsCount: number;
   anchorTokens: number;
-  measuredFiles: number;
-  assumedFiles: number;
+  uncountedAnchors: number;
   claimsCount: number;
   packetTokens: number;
   estimatedTokensSaved: number;
@@ -257,15 +261,13 @@ export function metricsFromPacket(
     }
   }
   const anchors = [...anchorSet];
-  const anchorsCount = anchors.length;
   const claimsCount = scored.length;
   const packetTokens = estimateTokensFromText(markdown);
-  // Measure what those files actually cost rather than assuming 4k apiece.
   const measurement = measureAnchorTokens(anchors, rootPath);
+  const anchorsCount = measurement.measuredFiles;
   const estimatedTokensSaved =
     kind === "local_hit"
       ? estimateTokensSaved({
-          anchorsCount,
           anchorTokens: measurement.anchorTokens,
           claimsCount,
           packetTokens,
@@ -277,8 +279,7 @@ export function metricsFromPacket(
     anchors,
     anchorsCount,
     anchorTokens: measurement.anchorTokens,
-    measuredFiles: measurement.measuredFiles,
-    assumedFiles: measurement.assumedFiles,
+    uncountedAnchors: measurement.uncountedAnchors,
     claimsCount,
     packetTokens,
     estimatedTokensSaved,

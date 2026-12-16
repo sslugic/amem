@@ -1803,7 +1803,7 @@ async function main(): Promise<void> {
             `  anchors: ${res.anchorsReturned.length} returned, ${res.anchorsOpened.length} opened, ${res.anchorsUnopened.length} avoided`,
           );
           console.log(
-            `  measured: ${res.measuredFiles} file(s) sized on disk, ${res.assumedFiles} assumed`,
+            `  measured: ${res.measuredFiles} file(s) sized on disk, ${res.uncountedAnchors} not a file (worth 0)`,
           );
           console.log(
             `  reported tokens saved: ${net} (modelled was ${res.estimatedTokensSaved})`,
@@ -1817,8 +1817,9 @@ async function main(): Promise<void> {
           const repoForRecompute = scope === "all" ? null : resolveBinding(flags);
           const res = recomputeUsageEstimates({ repoId: repoForRecompute?.id ?? null, apply });
           console.log(`${apply ? "Recomputed" : "Dry run"} over ${res.scanned} usage event(s)`);
-          console.log(`  anchors: ${res.measuredFiles} measured, ${res.assumedFiles} assumed`);
+          console.log(`  anchors: ${res.measuredFiles} files measured, ${res.uncountedAnchors} not a file (worth 0)`);
           console.log(`  estimated tokens saved: ${res.before} → ${res.after}`);
+          console.log(`  reported by agents: ${res.reportedBefore} → ${res.reportedAfter}`);
           console.log(`  events changed: ${res.changed}`);
           if (!apply) console.log("Re-run with --apply to write these back.");
           break;

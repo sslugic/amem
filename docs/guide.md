@@ -460,12 +460,14 @@ Every `amem context` logs a usage event. The UI **Stats** tab breaks this down b
 Automatic estimate:
 
 ```text
-estimated_avoided = max(0, anchors×4000 + claims×200 − packet_tokens)
+estimated_avoided = size of anchored files in tokens + claims×200 − packet_tokens
 ```
+
+Only anchors that are real files on disk count, at their actual size (up to 25,000 tokens each). Tags, ticket keys, folders and deleted files count as 0. The result can be negative: that packet cost more than it spared. Versions before 0.21.2 credited every anchor, tags included, as a 4,000-token file; amem corrects stored history once, the first time you open Insights.
 
 This is a **proxy** for exploration avoided — not your Cursor/Anthropic bill. Money uses the same token proxy at **$3 per 1M input tokens** (Sonnet-class input). Cursor included usage and output tokens are not billed this way, so treat `$` as an order-of-magnitude estimate.
 
-Time saved is a separate proxy: each returned file anchor is treated as ~1.2s of tool round-trip the agent did not have to make. Local lookup duration is measured (SQLite on localhost). **Hit rate** is keyword matches on `amem context` — not Cursor/model API calls (those still happen). A **miss** means no stored fact matched the query; newest facts may still be injected as a weak fallback, and the agent still talks to the model.
+Time saved is a separate proxy: each returned file is treated as ~1.2s of tool round-trip the agent did not have to make. Local lookup duration is measured (SQLite on localhost). **Hit rate** is keyword matches on `amem context` — not Cursor/model API calls (those still happen). A **miss** means no stored fact matched the query; newest facts may still be injected as a weak fallback, and the agent still talks to the model.
 
 Stats also shows a **monthly projection**: last 7 days of calls (or fewer if you just started), scaled to 30 days. Still a proxy, not a bill.
 

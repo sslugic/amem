@@ -3838,11 +3838,10 @@ function formatUsd(n) {
 function savingsCaveat(agg) {
   const p = agg?.pricing;
   if (!p?.calibrated) {
-    const perFile = p?.assumedTokensPerFile ?? 4000;
     const n = p?.attestedEvents ?? 0;
     const need = p?.calibrationMinEvents ?? 30;
     const progress = n > 0 ? `${n} of ${need} attestations needed to calibrate` : "nothing attested yet";
-    return `modelled · assumes ${formatTokens(perFile)} tok per file avoided · ${progress}`;
+    return `modelled · counts only real files, at their size on disk · ${progress}`;
   }
   const n = p.attestedEvents ?? 0;
   const share = p.attestedShare ?? 0;
@@ -4641,7 +4640,7 @@ function renderAnalytics() {
         ${metric({ label: "Time saved", value: `~${esc(formatDuration(totals.estimatedMsSaved))}`, meta: `last ${esc(currentDays)} days`, tip: "Estimated from tool round-trips your agents did not need: each avoided file read ≈ 1.2s, each fact ≈ 80ms. Not model latency." })}
         ${metric({ label: "Money saved", value: esc(formatUsdCompact(totals.estimatedUsdSaved)), exact: formatUsd(totals.estimatedUsdSaved), meta: `at $${usdRate}/1M input tokens`, tip: `Estimated tokens saved × $${usdRate} per million input tokens. ${savingsCaveat(agg)}.` })}
         ${metric({ label: "Hit rate", value: esc(formatPct(totals.hitRate)), meta: `${esc(formatTokens(totals.localHits ?? 0))} hits · ${esc(formatTokens(totals.serverTrips ?? 0))} misses`, tip: "Share of memory lookups where amem had something useful. Misses are empty amem lookups, not model API calls." })}
-        ${metric({ label: "File reads avoided", value: esc(formatTokens(totals.anchorsAvoided ?? 0)), exact: `${fullNumber(totals.anchorsAvoided ?? 0)} files`, meta: "files agents did not have to open", tip: "Unique code anchors returned in context packets, each a file the agent could skip reading." })}
+        ${metric({ label: "File reads avoided", value: esc(formatTokens(totals.anchorsAvoided ?? 0)), exact: `${fullNumber(totals.anchorsAvoided ?? 0)} files`, meta: "files agents did not have to open", tip: "Real files that context packets pointed to, each one the agent could skip reading. Tags are not counted." })}
       </div>
 
       <div class="analytics-split">
@@ -4673,7 +4672,7 @@ function renderAnalytics() {
                     (p) => `<li>
                       <div class="hbar-head"><strong>${esc(p.platform)}</strong><span title="${fullNumber(p.queries)} queries · ${fullNumber(p.estimatedTokensSaved)} tokens · ${esc(formatUsd(p.estimatedUsdSaved))}">${esc(formatTokens(p.queries))} queries · ~${esc(formatTokens(p.estimatedTokensSaved))} tokens · ${esc(formatUsdCompact(p.estimatedUsdSaved))}</span></div>
                       <div class="hbar"><i class="q" style="width:${((100 * (p.queries || 0)) / maxQueries).toFixed(1)}%"></i></div>
-                      <div class="hbar"><i class="s" style="width:${((100 * (p.estimatedTokensSaved || 0)) / maxSaved).toFixed(1)}%"></i></div>
+                      <div class="hbar"><i class="s" style="width:${((100 * Math.max(0, p.estimatedTokensSaved || 0)) / maxSaved).toFixed(1)}%"></i></div>
                     </li>`,
                   )
                   .join("")}</ul>`
@@ -4718,8 +4717,8 @@ function renderAnalytics() {
       <details class="insights-details">
         <summary>How these are calculated</summary>
         <ul class="method-list">
-          <li><b>Tokens saved</b> = max(0, file anchors × 4,000 + facts × 200 − packet tokens) per context packet.</li>
-          <li><b>Time saved</b> = file anchors × 1.2s + facts × 80ms. A proxy for avoided tool round-trips, not model latency.</li>
+          <li><b>Tokens saved</b> = size of the files a packet pointed to + facts × 200 − packet tokens. Tags and tickets count as 0. It assumes agents would have read those files, so it can be negative when a packet cost more than it spared.</li>
+          <li><b>Time saved</b> = files × 1.2s + facts × 80ms. A proxy for avoided tool round-trips, not model latency.</li>
           <li><b>Money saved</b> = tokens saved × $${usdRate} per million input tokens. ${esc(savingsCaveat(agg))}.</li>
           <li><b>Hit rate</b> = lookups where memory returned something ÷ all lookups. A miss is an empty amem lookup, not a model API call.</li>
           <li><b>Monthly projection</b> = the daily pace over the last ${trend || "few"} day${trend === 1 ? "" : "s"} × 30.</li>
@@ -4870,16 +4869,20 @@ function drawChart(days) {
     return;
   }
 
+  // Days can be net losses, so the zero line sits wherever the lowest bar needs it.
   const max = Math.max(...days.map((d) => d.estimatedTokensSaved), 1);
+  const min = Math.min(...days.map((d) => d.estimatedTokensSaved), 0);
   const pad = 36;
+  const unit = (h - pad * 2) / (max - min);
+  const zeroY = pad + max * unit;
   const bw = (w - pad * 2) / days.length;
   const bars = days.map((d, i) => {
     const barW = Math.max(bw - 8, 2);
-    const bh = ((h - pad * 2) * d.estimatedTokensSaved) / max;
+    const bh = Math.abs(d.estimatedTokensSaved) * unit;
     return {
       ...d,
       x: pad + i * bw + 4,
-      y: h - pad - bh,
+      y: d.estimatedTokensSaved < 0 ? zeroY : zeroY - bh,
       w: barW,
       h: bh,
       colX: pad + i * bw,
@@ -4893,10 +4896,12 @@ function drawChart(days) {
     ctx.beginPath();
     ctx.moveTo(pad, pad);
     ctx.lineTo(pad, h - pad);
-    ctx.lineTo(w - pad, h - pad);
+    ctx.moveTo(pad, zeroY);
+    ctx.lineTo(w - pad, zeroY);
     ctx.stroke();
     bars.forEach((b, i) => {
-      ctx.fillStyle = i === hoverIndex ? "#5ee0d4" : "#2ec4b6";
+      const loss = b.estimatedTokensSaved < 0;
+      ctx.fillStyle = loss ? (i === hoverIndex ? "#f0a58f" : "#e07a5f") : i === hoverIndex ? "#5ee0d4" : "#2ec4b6";
       ctx.fillRect(b.x, b.y, b.w, Math.max(b.h, 1));
       if (i === hoverIndex) {
         ctx.fillStyle = "#e8eef2";

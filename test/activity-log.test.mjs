@@ -152,6 +152,8 @@ describe("activity log", () => {
       const { detectRepoIdentity } = await import("../dist/repo-identity.js");
       const { recordActivity, activitySummary } = await import("../dist/activity-log.js");
       const repo = upsertRepo(detectRepoIdentity(repoDir), "claude");
+      // The one-off correction of old totals runs first, so the figures below stay as written.
+      (await import("../dist/usage-attest.js")).ensureSavingsCorrected();
       recordActivity({ client: "claude-code", channel: "mcp", action: "amem_context", direction: "out", resultBytes: 1000, latencyMs: 10 });
       recordActivity({ client: "claude-code", channel: "mcp", action: "amem_remember", direction: "in", latencyMs: 20 });
       recordActivity({ client: "claude-code", channel: "hook", action: "hook sessionStart", direction: "out", resultBytes: 500 });
