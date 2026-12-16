@@ -1,16 +1,20 @@
 import {
   getClaim,
+  getMeta,
   getRepoById,
   getUsageEvent,
   latestUsageEvent,
   listAllUsageEvents,
   listUnattestedEvents,
-  setEstimatedTokensSaved,
+  setMeta,
+  setRecomputedSavings,
   setUsageAttestation,
+  writeTx,
   type UsageEventRow,
 } from "./db.js";
 import { anchorsOpenedFrom, readTranscriptOpens } from "./transcript.js";
 import {
+  estimateMsSaved,
   estimateTokensSaved,
   measureAnchorTokens,
   reportedTokensSavedFromAttestation,
@@ -67,7 +71,7 @@ export type AttestationResult = {
   reportedTokensSaved: number;
   estimatedTokensSaved: number;
   measuredFiles: number;
-  assumedFiles: number;
+  uncountedAnchors: number;
 };
 
 /**
@@ -130,7 +134,7 @@ export function attestUsage(input: {
     reportedTokensSaved,
     estimatedTokensSaved: saved.estimated_tokens_saved,
     measuredFiles: measurement.measuredFiles,
-    assumedFiles: measurement.assumedFiles,
+    uncountedAnchors: measurement.uncountedAnchors,
   };
 }
 
@@ -139,15 +143,18 @@ export type RecomputeResult = {
   changed: number;
   before: number;
   after: number;
+  /** The same totals for attested events ("reported by agents"). */
+  reportedBefore: number;
+  reportedAfter: number;
   measuredFiles: number;
-  assumedFiles: number;
+  uncountedAnchors: number;
   applied: boolean;
 };
 
 /**
- * Backfill: replace the flat 4k-per-file guess on historical events with the
- * real size of the files those events pointed at. Dry run by default — this
- * rewrites the headline number, so it should be something you choose.
+ * Backfill: rebuild the savings on historical events from the real size of the files
+ * those events pointed at: tokens, time, file count, and the reported figure on
+ * attested events. Dry run by default.
  */
 export function recomputeUsageEstimates(
   opts: { repoId?: string | null; apply?: boolean } = {},
@@ -158,16 +165,21 @@ export function recomputeUsageEstimates(
     changed: 0,
     before: 0,
     after: 0,
+    reportedBefore: 0,
+    reportedAfter: 0,
     measuredFiles: 0,
-    assumedFiles: 0,
+    uncountedAnchors: 0,
     applied: Boolean(opts.apply),
   };
 
   const rootCache = new Map<string, string | null>();
+  const sizes = new Map<string, number | null>();
+  const updates: Array<Parameters<typeof setRecomputedSavings>[0]> = [];
   for (const event of events) {
     result.before += event.estimated_tokens_saved;
-    // A miss saved nothing by definition; leave it at zero.
-    if (event.kind === "server_trip" || event.claims_count === 0) {
+    // A miss saved nothing by definition; leave it at zero. Notes-only hits have no
+    // claims but can still carry component anchors, so they are recomputed.
+    if (event.kind === "server_trip" || (event.kind !== "local_hit" && event.claims_count === 0)) {
       result.after += event.estimated_tokens_saved;
       continue;
     }
@@ -176,26 +188,77 @@ export function recomputeUsageEstimates(
     }
     const rootPath = rootCache.get(event.repo_id) ?? null;
     const anchors = anchorsForEvent(event);
-    const measurement = measureAnchorTokens(anchors, rootPath);
+    const measurement = measureAnchorTokens(anchors, rootPath, sizes);
     result.measuredFiles += measurement.measuredFiles;
-    result.assumedFiles += measurement.assumedFiles;
+    result.uncountedAnchors += measurement.uncountedAnchors;
     const next = estimateTokensSaved({
-      anchorsCount: anchors.length,
       anchorTokens: measurement.anchorTokens,
       claimsCount: event.claims_count,
       packetTokens: event.packet_tokens,
     });
     result.after += next;
-    if (Math.round(next) !== event.estimated_tokens_saved) result.changed += 1;
-    if (opts.apply) {
-      setEstimatedTokensSaved(event.id, {
-        estimatedTokensSaved: next,
-        anchors,
-        anchorTokens: measurement.anchorTokens,
+    // Only figures amem derived from opened files; a number typed with
+    // `usage report --saved` has no attestation and is left alone.
+    let reported: number | null = null;
+    if (event.attested_at && event.anchors_opened_json) {
+      const opened = new Set(parseJsonArray(event.anchors_opened_json));
+      reported = estimateTokensSaved({
+        anchorTokens: measureAnchorTokens(
+          anchors.filter((a) => !opened.has(a)),
+          rootPath,
+          sizes,
+        ).anchorTokens,
+        claimsCount: event.claims_count,
+        packetTokens: event.packet_tokens,
       });
+      result.reportedBefore += event.reported_tokens_saved ?? 0;
+      result.reportedAfter += reported;
+    }
+    const update = {
+      id: event.id,
+      estimatedTokensSaved: next,
+      reportedTokensSaved: reported,
+      anchorsCount: measurement.measuredFiles,
+      anchorTokens: measurement.anchorTokens,
+      estimatedMsSaved: estimateMsSaved({
+        anchorsCount: measurement.measuredFiles,
+        claimsCount: event.claims_count,
+      }),
+      anchors,
+    };
+    if (
+      next !== event.estimated_tokens_saved ||
+      (reported != null && reported !== event.reported_tokens_saved) ||
+      update.anchorsCount !== event.anchors_count ||
+      update.estimatedMsSaved !== event.estimated_ms_saved
+    ) {
+      result.changed += 1;
+      updates.push(update);
     }
   }
+  if (opts.apply && updates.length) {
+    writeTx(() => {
+      for (const update of updates) setRecomputedSavings(update);
+    });
+  }
   return result;
+}
+
+const FILES_ONLY_META = "usage_savings_files_only_v1";
+
+/**
+ * Events logged before 0.21.2 credited every tag as a 4,000-token file, so old totals are
+ * wrong by orders of magnitude. Correct them once, the first time something shows savings,
+ * rather than in a schema step: hooks also open the database and must stay fast.
+ */
+export function ensureSavingsCorrected(): void {
+  try {
+    if (getMeta(FILES_ONLY_META) === "1") return;
+    recomputeUsageEstimates({ apply: true });
+    setMeta(FILES_ONLY_META, "1");
+  } catch {
+    // A busy or read-only database must not break the page; the next view tries again.
+  }
 }
 
 export type SessionAttestation = {

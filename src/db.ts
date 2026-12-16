@@ -98,6 +98,7 @@ export type UsageEventRow = {
   session_id: string | null;
   query: string;
   claim_ids: string;
+  /** Returned anchors that are real files (anchors_json also holds tags). */
   anchors_count: number;
   claims_count: number;
   packet_tokens: number;
@@ -1143,24 +1144,36 @@ export function setUsageAttestation(
   return getUsageEvent(eventId) as UsageEventRow;
 }
 
-/** Rewrite a recomputed estimate onto a historical event (backfill). */
-export function setEstimatedTokensSaved(
-  eventId: string,
-  input: { estimatedTokensSaved: number; anchors?: string[]; anchorTokens?: number | null },
-): void {
+/** Rewrite recomputed savings onto a historical event (backfill). */
+export function setRecomputedSavings(input: {
+  id: string;
+  estimatedTokensSaved: number;
+  /** Null leaves the stored value alone (event was never attested). */
+  reportedTokensSaved: number | null;
+  anchorsCount: number;
+  anchorTokens: number;
+  estimatedMsSaved: number;
+  anchors: string[];
+}): void {
   openDb()
     .prepare(
       `UPDATE usage_events
          SET estimated_tokens_saved = ?,
-             anchors_json = COALESCE(?, anchors_json),
-             anchor_tokens = COALESCE(?, anchor_tokens)
+             reported_tokens_saved = COALESCE(?, reported_tokens_saved),
+             anchors_count = ?,
+             anchor_tokens = ?,
+             estimated_ms_saved = ?,
+             anchors_json = COALESCE(anchors_json, ?)
        WHERE id = ?`,
     )
     .run(
       Math.round(input.estimatedTokensSaved),
-      input.anchors ? JSON.stringify(input.anchors) : null,
-      input.anchorTokens ?? null,
-      eventId,
+      input.reportedTokensSaved == null ? null : Math.round(input.reportedTokensSaved),
+      input.anchorsCount,
+      input.anchorTokens,
+      input.estimatedMsSaved,
+      JSON.stringify(input.anchors),
+      input.id,
     );
 }
 

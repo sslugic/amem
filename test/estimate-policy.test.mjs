@@ -1,5 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   estimateTokensFromText,
   estimateTokensSaved,
@@ -18,13 +21,10 @@ describe("estimate", () => {
     // A packet that returns nothing still costs input tokens. That is a loss,
     // and the metric must be able to report it rather than clamping to 0.
     assert.equal(
-      estimateTokensSaved({ anchorsCount: 0, claimsCount: 0, packetTokens: 999 }),
+      estimateTokensSaved({ anchorTokens: 0, claimsCount: 0, packetTokens: 999 }),
       -999,
     );
-    assert.ok(
-      estimateTokensSaved({ anchorsCount: 1, claimsCount: 1, packetTokens: 10 }) >
-        4000,
-    );
+    assert.equal(estimateTokensSaved({ anchorTokens: 4000, claimsCount: 1, packetTokens: 10 }), 4190);
     assert.equal(estimateMsSaved({ anchorsCount: 1, claimsCount: 0 }), MS_PER_FILE_ROUNDTRIP);
   });
 
@@ -34,14 +34,17 @@ describe("estimate", () => {
     assert.equal(eventKind(0, 2), "local_hit");
   });
 
-  it("metricsFromPacket aggregates anchors", () => {
+  it("metricsFromPacket counts only anchors that are real files", () => {
+    const root = mkdtempSync(join(tmpdir(), "amem-metrics-"));
+    mkdirSync(join(root, "src"));
+    for (const f of ["a", "b", "c"]) writeFileSync(join(root, `src/${f}.ts`), "x".repeat(400));
     const packet = {
       query: "x",
       claims: [
         {
           id: "claim.a",
           score: 4,
-          code_anchors: JSON.stringify(["src/a.ts", "src/b.ts"]),
+          code_anchors: JSON.stringify(["src/a.ts", "src/b.ts", "worklog", "TEST-1"]),
         },
         {
           id: "claim.b",
@@ -53,9 +56,14 @@ describe("estimate", () => {
       flows: [],
       notes: [],
     };
-    const m = metricsFromPacket(packet, "hello world");
+    const m = metricsFromPacket(packet, "hello world", root);
     assert.equal(m.claimsCount, 2);
     assert.equal(m.anchorsCount, 3);
+    assert.equal(m.anchorTokens, 300);
+    assert.equal(m.uncountedAnchors, 2);
+    assert.deepEqual(m.anchors, ["src/a.ts", "src/b.ts", "worklog", "TEST-1", "src/c.ts"], "tags stay on record");
+    assert.equal(m.estimatedTokensSaved, 300 + 2 * 200 - 3);
+    assert.equal(m.estimatedMsSaved, 3 * MS_PER_FILE_ROUNDTRIP + 2 * 80);
     assert.equal(m.kind, "local_hit");
   });
 });

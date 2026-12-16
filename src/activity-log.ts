@@ -11,6 +11,7 @@
  */
 import { openDb, listUsageEvents, type UsageEventRow } from "./db.js";
 import { savingsBasis } from "./estimate.js";
+import { ensureSavingsCorrected } from "./usage-attest.js";
 
 export type ActivityChannel = "mcp" | "hook" | "cli";
 /** in = the client hands amem data; out = amem feeds context back to the client. */
@@ -282,9 +283,10 @@ export function savingsSummary(events: UsageEventRow[]) {
     attested += 1;
     measuredTokens += e.reported_tokens_saved ?? 0;
     const opened = new Set(parseList(e.anchors_opened_json));
-    const returned = parseList(e.anchors_json);
-    readsOpened += returned.filter((a) => opened.has(a)).length;
-    readsAvoided += returned.filter((a) => !opened.has(a)).length;
+    const stillOpened = parseList(e.anchors_json).filter((a) => opened.has(a)).length;
+    readsOpened += stillOpened;
+    // anchors_count is real files only; anchors_json also holds tags, which are not reads.
+    readsAvoided += Math.max(0, e.anchors_count - stillOpened);
   }
   const basis = savingsBasis({ attestedEvents: attested, totalEvents: events.length });
   return {
@@ -358,6 +360,7 @@ export function activitySummary(opts: { hours?: number } = {}) {
     { calls: 0, in: 0, out: 0, errors: 0, rejected: 0, bytesOut: 0 },
   );
   const days = hours / 24;
+  ensureSavingsCorrected();
   const usage = listUsageEvents({ days }).filter((e) => e.created_at >= since);
   return {
     hours,

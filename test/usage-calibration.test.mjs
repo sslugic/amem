@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
-  ASSUMED_TOKENS_PER_FILE,
   ASSUMED_TOKENS_PER_CLAIM,
   MAX_TOKENS_PER_FILE,
   calibrationRatio,
@@ -18,7 +17,7 @@ import {
 function fixtureRepo() {
   const root = mkdtempSync(join(tmpdir(), "amem-calib-"));
   mkdirSync(join(root, "src"), { recursive: true });
-  // 400 bytes -> 100 tokens. Nothing like the assumed 4000.
+  // 400 bytes -> 100 tokens.
   writeFileSync(join(root, "src/small.ts"), "x".repeat(400));
   writeFileSync(join(root, "src/big.ts"), "y".repeat(40_000)); // 10k tokens
   return root;
@@ -29,18 +28,17 @@ describe("anchor measurement", () => {
     const root = fixtureRepo();
     const m = measureAnchorTokens(["src/small.ts", "src/big.ts"], root);
     assert.equal(m.measuredFiles, 2);
-    assert.equal(m.assumedFiles, 0);
+    assert.equal(m.uncountedAnchors, 0);
     assert.equal(m.anchorTokens, 100 + 10_000);
-    // The whole point: the measured figure disagrees with 2 * 4000.
-    assert.notEqual(m.anchorTokens, 2 * ASSUMED_TOKENS_PER_FILE);
   });
 
-  it("falls back to the modelled constant only when a file cannot be read", () => {
+  it("credits nothing for tags, ticket keys, folders and missing files", () => {
     const root = fixtureRepo();
-    const m = measureAnchorTokens(["src/small.ts", "src/gone.ts"], root);
+    const m = measureAnchorTokens(["src/small.ts", "src/gone.ts", "src", "worklog", "BACK-3580"], root);
     assert.equal(m.measuredFiles, 1);
-    assert.equal(m.assumedFiles, 1);
-    assert.equal(m.anchorTokens, 100 + ASSUMED_TOKENS_PER_FILE);
+    assert.equal(m.uncountedAnchors, 4);
+    assert.equal(m.anchorTokens, 100);
+    assert.equal(measureAnchorTokens(["src/small.ts"], null).anchorTokens, 0, "no root, nothing to measure");
   });
 
   it("caps one file so a generated blob cannot carry the headline", () => {
@@ -50,25 +48,16 @@ describe("anchor measurement", () => {
     assert.equal(m.anchorTokens, MAX_TOKENS_PER_FILE);
   });
 
-  it("counts a repeated anchor once and ignores directories", () => {
+  it("counts a repeated anchor once", () => {
     const root = fixtureRepo();
-    const m = measureAnchorTokens(["src/small.ts", "src/small.ts", "src"], root);
+    const m = measureAnchorTokens(["src/small.ts", "src/small.ts"], root);
     assert.equal(m.measuredFiles, 1);
-    // "src" is a directory: not a file the agent would have read whole.
-    assert.equal(m.assumedFiles, 1);
-    assert.equal(m.anchorTokens, 100 + ASSUMED_TOKENS_PER_FILE);
+    assert.equal(m.anchorTokens, 100);
   });
 
-  it("prefers measured anchor tokens over the count when both are given", () => {
-    const measured = estimateTokensSaved({
-      anchorsCount: 2,
-      anchorTokens: 250,
-      claimsCount: 0,
-      packetTokens: 50,
-    });
-    assert.equal(measured, 200);
-    const modelled = estimateTokensSaved({ anchorsCount: 2, claimsCount: 0, packetTokens: 50 });
-    assert.equal(modelled, 2 * ASSUMED_TOKENS_PER_FILE - 50);
+  it("nets the packet's own cost against the files and facts", () => {
+    assert.equal(estimateTokensSaved({ anchorTokens: 250, claimsCount: 0, packetTokens: 50 }), 200);
+    assert.equal(estimateTokensSaved({ anchorTokens: 0, claimsCount: 1, packetTokens: 500 }), -300);
   });
 });
 
@@ -122,6 +111,15 @@ describe("calibration ratio", () => {
       attestedEvents: MIN_CALIBRATION_EVENTS,
     });
     assert.equal(ratio, 0.25);
+  });
+
+  it("is null when the model predicted no saving, because the ratio would flip sign", () => {
+    for (const attestedEstimatedTokens of [0, -5_000]) {
+      assert.equal(
+        calibrationRatio({ attestedEstimatedTokens, attestedReportedTokens: -6_000, attestedEvents: MIN_CALIBRATION_EVENTS }),
+        null,
+      );
+    }
   });
 
   it("survives an attested set that nets out negative", () => {

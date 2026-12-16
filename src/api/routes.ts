@@ -10,7 +10,7 @@ import { matchSkillTriggers } from "../skills.js";
 import { existsSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { createHash } from "node:crypto";
-import { attestUsage, recomputeUsageEstimates } from "../usage-attest.js";
+import { attestUsage, ensureSavingsCorrected, recomputeUsageEstimates } from "../usage-attest.js";
 import {
   calibrationRatio,
   estimateUsdSaved,
@@ -1704,6 +1704,7 @@ export function handleApi(req: ApiRequest): ApiResponse {
   }
 
   if (method === "GET" && pathname === "/api/graph") {
+    ensureSavingsCorrected();
     const all = searchParams.get("scope") === "all";
     if (!all && !repo) return err(400, "Repo not initialized");
     const days = Number(searchParams.get("days") ?? "30");
@@ -2271,6 +2272,7 @@ export function handleApi(req: ApiRequest): ApiResponse {
   }
 
   if (method === "GET" && pathname === "/api/usage/export") {
+    ensureSavingsCorrected();
     const scope = searchParams.get("scope") ?? "current";
     const days = Number(searchParams.get("days") ?? "30");
     const format = (searchParams.get("format") || "json").toLowerCase();
@@ -2306,6 +2308,7 @@ export function handleApi(req: ApiRequest): ApiResponse {
   }
 
   if (method === "GET" && pathname === "/api/usage") {
+    ensureSavingsCorrected();
     const scope = searchParams.get("scope") ?? (searchParams.get("repo") === "all" ? "all" : "current");
     const days = Number(searchParams.get("days") ?? "30");
     let events: UsageEventRow[];
@@ -2357,7 +2360,7 @@ export function handleApi(req: ApiRequest): ApiResponse {
         reportedTokensSaved: result.reportedTokensSaved,
         estimatedTokensSaved: result.estimatedTokensSaved,
         measuredFiles: result.measuredFiles,
-        assumedFiles: result.assumedFiles,
+        uncountedAnchors: result.uncountedAnchors,
         basis: "measured",
       });
     } catch (error) {
