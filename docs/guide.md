@@ -479,6 +479,28 @@ amem usage report --platform cursor --saved 12000
 amem usage report --event-id usage_… --saved 12000
 ```
 
+### Keeping injected memory cheap
+
+Everything a hook adds to a prompt is billed as input, on that turn and (from cache) on every later one. So amem sends memory only when it is likely to pay for itself:
+
+- **Nothing relevant, nothing sent.** A prompt gets context only when a stored memory matches it. Your own earlier prompts (chat notes) are never sent back from a hook, and tasks and "worth saving as a skill" nudges appear at session start only.
+- **No repeats.** A memory already handed to a session is not sent again on a later prompt in that session.
+- **Sized to what is delivered.** Packets are trimmed to the hook's byte cap item by item, and amem records the size it actually sent, so its own cost figure is the real one.
+- **Automated sessions get a lean start.** Sessions nobody is typing into (scheduled tasks, `claude -p` runs, or anything started with `AMEM_CONTEXT=lean`) get the one-line "check amem" hint at start and at most a 1,200-byte packet per prompt, searched on the end of the prompt (where tools put the actual question). Set `automated_context = "off"` in `~/.amem/policy.toml` to send them nothing, or `"full"` to treat them like any other session. `AMEM_CONTEXT=full|lean|off` overrides it for one process.
+
+### Measuring the real saving
+
+amem's estimate above is a model. The real answer comes from your agent's own bill:
+
+- **Holdout.** `holdout_percent` (default 10) of sessions, picked by session id, get no injected memory at all. Set it to 0 in `policy.toml` to turn this off.
+- **Real token use.** When a Claude Code session stops, amem reads its transcript and stores the tokens the model actually used (input, cache writes, cache reads, output), next to how many bytes amem injected and which group the session was in. Nothing from the conversation itself is stored.
+- **Compare.** `amem usage compare` shows median cost per turn for sessions with memory versus the holdout, split into interactive and automated, and says when there are too few sessions to tell (fewer than 30 in a group).
+
+```bash
+amem usage compare            # last 30 days
+amem usage compare --days 7 --json
+```
+
 ---
 
 ## Live activity

@@ -339,7 +339,8 @@ describe("hook pipeline", () => {
           JSON.stringify({
             hook_event_name: "UserPromptSubmit",
             cwd: repoDir,
-            session_id: "s1",
+            // A fresh session: within s1 the claim was already sent at session start.
+            session_id: "s1-prompt",
             prompt: "How does auth startup work with the sync service?",
           }),
         );

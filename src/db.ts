@@ -435,6 +435,29 @@ const MIGRATIONS: Array<(db: Database.Database) => void> = [
     const tasks = db.prepare(`SELECT * FROM agent_tasks`).all() as AgentTaskRow[];
     for (const t of tasks) indexTaskFts(db, t);
   },
+  // 6: real token use per session, read from the agent's own transcript, so amem's effect
+  // is measured from what the model was billed for, not from amem's own estimate. `arm`
+  // says what the session got: full memory, lean (automated), or none (holdout).
+  (db) =>
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS session_costs (
+        session_id TEXT PRIMARY KEY,
+        repo_id TEXT,
+        platform TEXT NOT NULL,
+        arm TEXT NOT NULL,
+        automated INTEGER NOT NULL DEFAULT 0,
+        model TEXT,
+        turns INTEGER NOT NULL DEFAULT 0,
+        input_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0,
+        injected_bytes INTEGER NOT NULL DEFAULT 0,
+        started_at TEXT,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS session_costs_updated_idx ON session_costs(updated_at);
+    `),
 ];
 
 function indexTaskFts(db: Database.Database, t: AgentTaskRow): void {
@@ -1190,6 +1213,81 @@ export function listUnattestedEvents(
         ORDER BY created_at DESC LIMIT ?`,
     )
     .all(repoId, sessionId, limit) as UsageEventRow[];
+}
+
+/** Claim ids this session has already been handed, so a prompt does not repeat them. */
+export function listSessionClaimIds(repoId: string, sessionId: string): Set<string> {
+  const rows = openDb()
+    .prepare(`SELECT claim_ids FROM usage_events WHERE repo_id = ? AND session_id = ? AND claims_count > 0`)
+    .all(repoId, sessionId) as Array<{ claim_ids: string | null }>;
+  const seen = new Set<string>();
+  for (const r of rows) {
+    try {
+      const ids = JSON.parse(r.claim_ids || "[]") as unknown;
+      if (Array.isArray(ids)) for (const id of ids) if (typeof id === "string") seen.add(id);
+    } catch {
+      // a damaged row only means a claim may repeat
+    }
+  }
+  return seen;
+}
+
+export type SessionCostRow = {
+  session_id: string;
+  repo_id: string | null;
+  platform: string;
+  arm: string;
+  automated: number;
+  model: string | null;
+  turns: number;
+  input_tokens: number;
+  cache_write_tokens: number;
+  cache_read_tokens: number;
+  output_tokens: number;
+  injected_bytes: number;
+  started_at: string | null;
+  updated_at: string;
+};
+
+/** Upsert a session's measured token totals (recomputed from the whole transcript each time). */
+export function upsertSessionCost(row: Omit<SessionCostRow, "updated_at">): void {
+  openDb()
+    .prepare(
+      `INSERT INTO session_costs (session_id, repo_id, platform, arm, automated, model, turns, input_tokens,
+         cache_write_tokens, cache_read_tokens, output_tokens, injected_bytes, started_at, updated_at)
+       VALUES (@session_id, @repo_id, @platform, @arm, @automated, @model, @turns, @input_tokens,
+         @cache_write_tokens, @cache_read_tokens, @output_tokens, @injected_bytes, @started_at, @updated_at)
+       ON CONFLICT(session_id) DO UPDATE SET
+         repo_id = excluded.repo_id, platform = excluded.platform,
+         -- the arm recorded when context was (or was not) sent is the truth; keep it
+         arm = session_costs.arm, automated = MAX(session_costs.automated, excluded.automated),
+         model = excluded.model, turns = excluded.turns,
+         input_tokens = excluded.input_tokens, cache_write_tokens = excluded.cache_write_tokens,
+         cache_read_tokens = excluded.cache_read_tokens, output_tokens = excluded.output_tokens,
+         injected_bytes = MAX(session_costs.injected_bytes, excluded.injected_bytes),
+         started_at = COALESCE(session_costs.started_at, excluded.started_at),
+         updated_at = excluded.updated_at`,
+    )
+    .run({ ...row, updated_at: new Date().toISOString() });
+}
+
+/** Add bytes amem injected into a session (called by the hooks as they send context). */
+export function addSessionInjectedBytes(sessionId: string, platform: string, arm: string, automated: boolean, bytes: number): void {
+  const now = new Date().toISOString();
+  openDb()
+    .prepare(
+      `INSERT INTO session_costs (session_id, platform, arm, automated, injected_bytes, started_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(session_id) DO UPDATE SET injected_bytes = session_costs.injected_bytes + excluded.injected_bytes,
+         arm = excluded.arm, automated = excluded.automated, updated_at = excluded.updated_at`,
+    )
+    .run(sessionId, platform, arm, automated ? 1 : 0, bytes, now, now);
+}
+
+export function listSessionCosts(sinceIso: string): SessionCostRow[] {
+  return openDb()
+    .prepare(`SELECT * FROM session_costs WHERE updated_at >= ? AND turns > 0 ORDER BY updated_at DESC`)
+    .all(sinceIso) as SessionCostRow[];
 }
 
 export function listAllUsageEvents(repoId?: string | null): UsageEventRow[] {

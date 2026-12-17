@@ -58,7 +58,8 @@ describe("hook context budget", () => {
       );
       assert.deepEqual(saved.map((r) => r.isError), Array(12).fill(false));
       const start = hook(repo, env, { hook_event_name: "SessionStart" });
-      const prompt = hook(repo, env, { hook_event_name: "UserPromptSubmit", prompt: "how is the 数据库 layer configured with WAL busy_timeout" });
+      // Its own session: memories sent at session start are not repeated on a prompt.
+      const prompt = hook(repo, env, { hook_event_name: "UserPromptSubmit", session_id: "s2", prompt: "how is the 数据库 layer configured with WAL busy_timeout" });
       assert.ok(prompt.length > 0, "the prompt should get context");
       assert.ok(Buffer.byteLength(prompt) <= HOOK_CONTEXT_MAX_BYTES, `prompt: ${Buffer.byteLength(prompt)} bytes`);
       assert.ok(Buffer.byteLength(start) <= SESSION_START_MAX_BYTES, `session start: ${Buffer.byteLength(start)} bytes`);

@@ -11,7 +11,13 @@ export async function withAmemHome(fn) {
   const home = mkdtempSync(join(tmpdir(), "amem-test-home-"));
   const prev = process.env.AMEM_HOME;
   const prevPub = process.env.AMEM_LICENSE_PUBKEY;
+  const prevHoldout = process.env.AMEM_HOLDOUT_PERCENT;
+  const prevContext = process.env.AMEM_CONTEXT;
   process.env.AMEM_HOME = home;
+  // Tests pick their own session ids: none of them may land in the random holdout, and the
+  // runner's own environment (an agent's AMEM_CONTEXT) must not change what hooks inject.
+  process.env.AMEM_HOLDOUT_PERCENT = "0";
+  delete process.env.AMEM_CONTEXT;
   const { closeDb } = await import("../dist/db.js");
   closeDb();
   try {
@@ -22,6 +28,10 @@ export async function withAmemHome(fn) {
     else process.env.AMEM_HOME = prev;
     if (prevPub === undefined) delete process.env.AMEM_LICENSE_PUBKEY;
     else process.env.AMEM_LICENSE_PUBKEY = prevPub;
+    if (prevHoldout === undefined) delete process.env.AMEM_HOLDOUT_PERCENT;
+    else process.env.AMEM_HOLDOUT_PERCENT = prevHoldout;
+    if (prevContext === undefined) delete process.env.AMEM_CONTEXT;
+    else process.env.AMEM_CONTEXT = prevContext;
     rmSync(home, { recursive: true, force: true });
   }
 }

@@ -907,7 +907,14 @@ export function renderContextMarkdown(packet: ContextPacket): string {
   return lines.join("\n");
 }
 
-export type BudgetedContext = { markdown: string; tokens: number; truncated: boolean; dropped: number };
+export type BudgetedContext = {
+  markdown: string;
+  tokens: number;
+  truncated: boolean;
+  dropped: number;
+  /** What was actually rendered: the items left after trimming to the budget. */
+  packet: ContextPacket;
+};
 
 /**
  * Render a packet under `maxTokens` (~4 chars per token). Drops the lowest-value parts
@@ -919,7 +926,7 @@ export function renderContextWithinBudget(packet: ContextPacket, maxTokens?: num
   const full = renderContextMarkdown(packet);
   const fullTokens = estimateTokensFromText(full);
   if (!maxTokens || maxTokens <= 0 || fullTokens <= maxTokens) {
-    return { markdown: full, tokens: fullTokens, truncated: false, dropped: 0 };
+    return { markdown: full, tokens: fullTokens, truncated: false, dropped: 0, packet };
   }
   const p: ContextPacket = {
     ...packet,
@@ -964,7 +971,7 @@ export function renderContextWithinBudget(packet: ContextPacket, maxTokens?: num
     const cut = markdown.slice(0, Math.max(0, cap - 40));
     markdown = `${cut.slice(0, Math.max(0, cut.lastIndexOf("\n")))}\n_…clipped to max_tokens=${maxTokens}._`;
   }
-  return { markdown, tokens: estimateTokensFromText(markdown), truncated: true, dropped };
+  return { markdown, tokens: estimateTokensFromText(markdown), truncated: true, dropped, packet: p };
 }
 
 function anchorList(raw: string | null | undefined): string[] {
