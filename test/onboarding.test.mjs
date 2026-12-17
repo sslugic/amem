@@ -69,7 +69,7 @@ describe("first run", () => {
 
       // The prompt is answered from the seed, and is not echoed back as a "note".
       const ask = handleHookPayload(
-        JSON.stringify({ hook_event_name: "UserPromptSubmit", cwd: repoDir, session_id: "s2", prompt: "how do I lint this repo with pnpm" }),
+        JSON.stringify({ hook_event_name: "UserPromptSubmit", cwd: repoDir, session_id: "s3", prompt: "how do I lint this repo with pnpm" }),
       ).hookSpecificOutput.additionalContext;
       assert.match(ask, /pnpm lint/);
       assert.doesNotMatch(ask, /You asked/);

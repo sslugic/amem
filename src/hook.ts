@@ -11,12 +11,16 @@ import {
   isUsefulCaptureText,
 } from "./capture.js";
 import {
+  addSessionInjectedBytes,
   getRepoByCwd,
   insertConversationNote,
   listConversationNotes,
+  listSessionClaimIds,
   upsertRepo,
+  upsertSessionCost,
   type RepoRow,
 } from "./db.js";
+import { BUDGETS, leanQuery, readTranscriptUsage, sessionMode, shapeForHook, worthSending, type SessionMode } from "./lean-context.js";
 import { detectRepoIdentity, findGitRoot, unbindableRootReason } from "./repo-identity.js";
 import { attestSessionFromTranscript } from "./usage-attest.js";
 import { stopCheckpoint } from "./checkpoint.js";
@@ -194,24 +198,77 @@ export function recentPersonalContext(
   return `Recent personal memory (last ${days} days):\n${lines.join("\n")}`;
 }
 
-function injectPacket(repo: RepoRow, query: string, session: string, platform: string): string | null {
-  const { markdown, packet } = logContextUsage({
+/** Rough header the hook adds around a packet, kept out of the packet's own budget. */
+const HEADER_BYTES = 120;
+
+function injectPacket(
+  repo: RepoRow,
+  query: string,
+  session: string,
+  platform: string,
+  opts: { maxBytes: number; lean?: boolean },
+): string | null {
+  const event = query.length > 0 ? "prompt" : "sessionStart";
+  if (opts.maxBytes <= HEADER_BYTES) return null;
+  // Already handed to this session: repeating a claim costs tokens and tells the agent nothing.
+  const seen = event === "prompt" && session !== "unknown" ? listSessionClaimIds(repo.id, session) : undefined;
+  let worth = true;
+  const { markdown } = logContextUsage({
     repoId: repo.id,
     platform,
     sessionId: session,
     query: query || "(session start)",
     // A prompt only gets memories that are about it; session start gets the overview.
     strict: query.length > 0,
+    // Budget to what is actually delivered, so the recorded cost is the real one.
+    maxTokens: Math.floor((opts.maxBytes - HEADER_BYTES) / 4),
+    shape: (packet) => {
+      const shaped = shapeForHook(packet, { event, seenClaimIds: seen, lean: opts.lean });
+      worth = worthSending(shaped, event);
+      return shaped;
+    },
   });
-  if (
-    packet.claims.length === 0 &&
-    packet.notes.length === 0 &&
-    (packet.tasks?.length ?? 0) === 0 &&
-    (query.length === 0 || (packet.skills?.length ?? 0) === 0)
-  ) {
-    return null;
+  return worth ? markdown : null;
+}
+
+/** Record the bytes amem added to a session, for the cost comparison. Never throws. */
+function noteInjected(session: string, platform: string, mode: SessionMode, response: HookResponse): HookResponse {
+  try {
+    const text = hookContextText(response);
+    if (session !== "unknown") {
+      addSessionInjectedBytes(session, platform, mode.arm, mode.automated, text ? Buffer.byteLength(text, "utf8") : 0);
+    }
+  } catch {
+    // bookkeeping only
   }
-  return markdown;
+  return response;
+}
+
+/** Read the session's real token use from its transcript and store it. Never throws. */
+function recordSessionCost(repo: RepoRow, session: string, platform: string, transcriptPath: string | null, prompt = ""): void {
+  if (session === "unknown") return;
+  try {
+    const usage = readTranscriptUsage(transcriptPath);
+    if (!usage) return;
+    const mode = sessionMode({ sessionId: session, prompt, transcriptPath });
+    upsertSessionCost({
+      session_id: session,
+      repo_id: repo.id,
+      platform,
+      arm: mode.arm,
+      automated: mode.automated ? 1 : 0,
+      model: usage.model,
+      turns: usage.turns,
+      input_tokens: usage.inputTokens,
+      cache_write_tokens: usage.cacheWriteTokens,
+      cache_read_tokens: usage.cacheReadTokens,
+      output_tokens: usage.outputTokens,
+      injected_bytes: 0,
+      started_at: usage.startedAt,
+    });
+  } catch {
+    // measurement must never break a session
+  }
 }
 
 export function handleHookPayload(raw: string): HookResponse {
@@ -354,26 +411,36 @@ function handleHookPayloadInner(raw: string): HookResponse {
   if (event === "sessionStart") {
     seedRepoIfEmpty(repo);
     if (!deliversHookContext()) return { continue: true };
-    const packet = injectPacket(repo, "", sid, platform);
-    const personal = recentPersonalContext(repo);
-    // Hint and personal memory first: the cap trims from the end, and the repo packet is
-    // the part that is cheapest to fetch again with amem_context.
+    const mode = sessionMode({ sessionId: sid, transcriptPath: payload.transcript_path ?? null });
+    if (mode.arm === "holdout" || mode.arm === "off") return noteInjected(sid, platform, mode, { continue: true });
     const hint =
       "Before answering anything that builds on earlier work, check amem (amem_context, amem_skill_list).";
+    // Automated sessions get the hint only: the overview is rarely used there.
+    if (mode.arm === "lean") return noteInjected(sid, platform, mode, contextResponse(rawEvent, hint, SESSION_START_MAX_BYTES));
+    const personal = recentPersonalContext(repo);
+    const fixed = [hint, personal ?? ""].filter(Boolean).join("\n\n");
+    const room = SESSION_START_MAX_BYTES - Buffer.byteLength(fixed, "utf8");
+    const packet = injectPacket(repo, "", sid, platform, { maxBytes: room });
+    // Hint and personal memory first: the repo packet is the part that is cheapest to
+    // fetch again with amem_context.
     const parts = [
-      hint,
-      personal ?? "",
+      fixed,
       packet ? `amem local memory for ${repo.repo_name}. Prefer these file anchors over broad exploration.\n\n${packet}` : "",
     ].filter(Boolean);
-    return contextResponse(rawEvent, parts.join("\n\n"), SESSION_START_MAX_BYTES);
+    return noteInjected(sid, platform, mode, contextResponse(rawEvent, parts.join("\n\n"), SESSION_START_MAX_BYTES));
   }
 
   if (event === "beforeSubmitPrompt") {
     // A prompt with a key in it is still a real question: redact, don't drop.
     const prompt = redactSecrets(typeof payload.prompt === "string" ? payload.prompt : "");
+    const mode = sessionMode({ sessionId: sid, prompt, transcriptPath: payload.transcript_path ?? null });
+    const lean = mode.arm === "lean";
+    const budget = lean ? BUDGETS.lean.prompt : BUDGETS.full.prompt;
     // Build the packet before saving the prompt, or the prompt comes back as a "note".
     const context =
-      deliversHookContext() && isUsefulCaptureText(prompt) ? injectPacket(repo, prompt, sid, platform) : null;
+      deliversHookContext() && (mode.arm === "full" || lean) && isUsefulCaptureText(prompt)
+        ? injectPacket(repo, lean ? leanQuery(prompt) : prompt, sid, platform, { maxBytes: budget, lean })
+        : null;
     if (isUsefulCaptureText(prompt)) {
       insertConversationNote({
         repoId: repo.id,
@@ -383,12 +450,18 @@ function handleHookPayloadInner(raw: string): HookResponse {
         text: prompt,
       });
     }
-    return context
-      ? contextResponse(
-          rawEvent,
-          `amem already knows this about ${repo.repo_name}. Use it before grepping broadly.\n\n${context}`,
-        )
-      : { continue: true };
+    return noteInjected(
+      sid,
+      platform,
+      mode,
+      context
+        ? contextResponse(
+            rawEvent,
+            `amem already knows this about ${repo.repo_name}. Use it before grepping broadly.\n\n${context}`,
+            budget,
+          )
+        : { continue: true },
+    );
   }
 
   if (event === "afterAgentResponse") {
@@ -447,6 +520,8 @@ function handleHookPayloadInner(raw: string): HookResponse {
     const ordered = [...recent].reverse().map((n) => ({ role: n.role, text: n.text }));
     captureSkillRevision({ repo, sessionId: sid, notes: ordered }) ??
       captureSkillSuggestion({ repo, sessionId: sid, notes: ordered });
+    // What the session really cost, from the transcript: the ground truth amem is judged on.
+    recordSessionCost(repo, sid, platform, payload.transcript_path ?? null, lastUser?.text ?? "");
     // Close the savings loop from the transcript rather than hoping the agent
     // remembered to self-report. Skips itself when the transcript is unreadable.
     try {

@@ -1,7 +1,7 @@
 {
   "name": "@iamem/amem",
   "version": "0.21.1",
-  "description": "amem — agent memory, anchored to your code. Local facts, skills and tasks for Claude Code, Cursor, Codex and any MCP client. Private to your machine.",
+  "description": "amem \u2014 agent memory, anchored to your code. Local facts, skills and tasks for Claude Code, Cursor, Codex and any MCP client. Private to your machine.",
   "type": "module",
   "bin": {
     "amem": "dist/cli.js"
@@ -39,7 +39,7 @@
     "bench": "npm run build && node scripts/bench-retrieval.mjs",
     "pack:check": "npm run build && node scripts/check-pack.mjs",
     "prepublishOnly": "npm test && node scripts/check-pack.mjs",
-    "test": "npm run build && node --test --test-concurrency=1 test/*.test.mjs",
+    "test": "npm run build && node --test --test-concurrency=1 --import ./test/setup.mjs test/*.test.mjs",
     "test:all": "npm run test && npm run smoke && node scripts/check-pack.mjs",
     "shop": "node shop/server.mjs",
     "plugins": "node scripts/sync-plugins.mjs",

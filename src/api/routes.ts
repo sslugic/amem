@@ -1,3 +1,4 @@
+import { loadCostComparison } from "../cost-compare.js";
 import { declaredFiles, declareNewFiles } from "../new-file-guard.js";
 import { homedir } from "node:os";
 import { readVersion } from "../attest.js";
@@ -2271,6 +2272,10 @@ export function handleApi(req: ApiRequest): ApiResponse {
     return ok({ deleted: id });
   }
 
+  if (method === "GET" && pathname === "/api/usage/compare") {
+    const days = Number(searchParams.get("days") || 30);
+    return { status: 200, body: loadCostComparison(Number.isFinite(days) && days > 0 ? days : 30) };
+  }
   if (method === "GET" && pathname === "/api/usage/export") {
     ensureSavingsCorrected();
     const scope = searchParams.get("scope") ?? "current";
@@ -2416,6 +2421,8 @@ export function logContextUsage(input: {
   strict?: boolean;
   /** Pack the rendered packet under this many tokens (~4 chars each). */
   maxTokens?: number;
+  /** Trim the packet before rendering (hooks use it to drop chat notes and repeats). */
+  shape?: (packet: ReturnType<typeof buildContext>) => ReturnType<typeof buildContext>;
 }): {
   markdown: string;
   event: UsageEventRow;
@@ -2425,13 +2432,16 @@ export function logContextUsage(input: {
 } {
   const started = Date.now();
   const repo = getRepoById(input.repoId);
-  const packet = buildContext(input.repoId, input.query, {
+  const built = buildContext(input.repoId, input.query, {
     rootPath: repo?.root_path,
     strict: input.strict,
     sessionId: input.sessionId,
   });
-  const budgeted = renderContextWithinBudget(packet, input.maxTokens);
+  const shaped = input.shape ? input.shape(built) : built;
+  const budgeted = renderContextWithinBudget(shaped, input.maxTokens);
   const markdown = budgeted.markdown;
+  // Credit and charge only what was rendered: claims trimmed by the budget were never seen.
+  const packet = budgeted.packet;
   const metrics = metricsFromPacket(packet, markdown, repo?.root_path);
   const localMs = Math.max(0, Date.now() - started);
   const event = insertUsageEvent({

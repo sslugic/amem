@@ -30,6 +30,17 @@ export type AmemPolicy = {
   new_file_guard: "nudge" | "warn" | "off";
   /** Rescore retrieved memories with the local reranker model (amem rerank enable). */
   rerank: boolean;
+  /**
+   * Context for sessions no person is typing into (scheduled tasks, `claude -p` runs,
+   * AMEM_CONTEXT=lean). "lean" sends the one-line hint and at most a small, tightly
+   * matched packet; "off" sends nothing; "full" treats them like any other session.
+   */
+  automated_context: "lean" | "off" | "full";
+  /**
+   * Share of sessions (0-50) that get no injected memory at all, picked by session id.
+   * Comparing their real token use with the rest is what proves amem saves money.
+   */
+  holdout_percent: number;
 };
 
 export type PolicySource = {
@@ -65,6 +76,8 @@ export const DEFAULT_POLICY: AmemPolicy = {
   skill_capture: true,
   new_file_guard: "nudge",
   rerank: false,
+  automated_context: "lean",
+  holdout_percent: 10,
 };
 
 let cached: LoadedPolicy | null = null;
@@ -121,6 +134,22 @@ export function parsePolicyToml(raw: string): Partial<AmemPolicy> {
           throw new Error(`Policy new_file_guard on line ${i + 1} must be "nudge", "warn" or "off"`);
         }
         out.new_file_guard = v;
+        break;
+      }
+      case "automated_context": {
+        const v = parseString(valueRaw, key, i + 1);
+        if (v !== "lean" && v !== "off" && v !== "full") {
+          throw new Error(`Policy automated_context on line ${i + 1} must be "lean", "off" or "full"`);
+        }
+        out.automated_context = v;
+        break;
+      }
+      case "holdout_percent": {
+        const n = Number(valueRaw);
+        if (!Number.isInteger(n) || n < 0 || n > 50) {
+          throw new Error(`Policy holdout_percent on line ${i + 1} must be a whole number from 0 to 50`);
+        }
+        out.holdout_percent = n;
         break;
       }
       case "allowed_platforms":
@@ -191,6 +220,8 @@ function mergePolicy(base: AmemPolicy, overlay: Partial<AmemPolicy>): AmemPolicy
     skill_capture: overlay.skill_capture ?? base.skill_capture,
     new_file_guard: overlay.new_file_guard ?? base.new_file_guard,
     rerank: overlay.rerank ?? base.rerank,
+    automated_context: overlay.automated_context ?? base.automated_context,
+    holdout_percent: overlay.holdout_percent ?? base.holdout_percent,
   };
 }
 

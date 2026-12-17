@@ -244,7 +244,7 @@ Usage:
   amem session touch --platform cursor|claude [--session-id <id>]
   amem hook
   amem usage report --saved <n> [--platform cursor|claude] [--event-id <id>]
-  amem usage attest [--opened <a,b>] [--unanswered] [--event-id <id>]
+  amem usage compare [--days 30] [--json] | amem usage attest [--opened <a,b>] [--unanswered] [--event-id <id>]
   amem usage recompute [--apply] [--scope current|all]
   amem usage export [--format json|md|pdf] [--days 30] [--scope current|all] [--out <file>]
   amem ui [--port 7843] [--no-open]
@@ -1742,6 +1742,13 @@ async function main(): Promise<void> {
       }
       case "usage": {
         const sub = positional[1];
+        if (sub === "compare") {
+          const days = Number(flagString(flags, "days") ?? "30");
+          const { loadCostComparison, formatCostComparison } = await import("./cost-compare.js");
+          const result = loadCostComparison(Number.isFinite(days) && days > 0 ? days : 30);
+          console.log(flags.get("json") ? JSON.stringify(result, null, 2) : formatCostComparison(result));
+          break;
+        }
         if (sub === "export") {
           const format = flagString(flags, "format") ?? "json";
           const days = flagString(flags, "days") ?? "30";
@@ -1826,7 +1833,7 @@ async function main(): Promise<void> {
         }
         if (sub !== "report") {
           throw new Error(
-            "Usage: amem usage attest [--opened <a,b>] | amem usage recompute [--apply] | amem usage report --saved <n> | amem usage export [--format json|md|pdf]",
+            "Usage: amem usage compare [--days 30] [--json] | amem usage attest [--opened <a,b>] | amem usage recompute [--apply] | amem usage report --saved <n> | amem usage export [--format json|md|pdf]",
           );
         }
         const savedRaw = flagString(flags, "saved");
